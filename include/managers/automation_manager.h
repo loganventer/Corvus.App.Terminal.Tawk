@@ -19,6 +19,7 @@
 #include "core/self_approval_verdict.h"
 #include "core/setting_field.h"
 #include "core/write_kind.h"
+#include "engines/integration_caps.h"
 #include "managers/automation_manager_deps.h"
 
 /* The rules for programs that reach tawk through the control socket: which
@@ -80,6 +81,12 @@ int               automation_manager_integration_enabled(AutomationManager *mgr)
 const char       *automation_manager_integration_account(AutomationManager *mgr);
 /* Whether `token` is the current integration token. False while the integration is off, for NULL and for "". */
 int               automation_manager_integration_token_ok(AutomationManager *mgr, const char *token);
+
+/* Takes one unattended send from the integration's three caps (per minute, hour and day, from the
+ * settings) or none. On refusal returns 0, names the window and gives the seconds to wait. */
+int               automation_manager_integration_take(AutomationManager *mgr, int64_t now_ms, IntegrationCapScope *scope, int *retry_after_s);
+/* Counts a send made earlier (found in the log) against the caps. Oldest first, before the first take. */
+void              automation_manager_integration_seed(AutomationManager *mgr, int64_t at_ms, int64_t now_ms);
 
 /* Keeps the admin token in step with the settings: a fresh one is written
  * when access becomes admin (and each time tawk starts), and it is removed

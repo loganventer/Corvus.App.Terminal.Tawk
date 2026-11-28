@@ -222,6 +222,22 @@ int automation_manager_integration_token_ok(AutomationManager *m, const char *to
     return secure_compare(m->integration_token, token);
 }
 
+static IntegrationLimits integration_limits(AutomationManager *m) {
+    const Settings *s = m->deps.settings;
+    IntegrationLimits l = { s->integration_per_minute, s->integration_per_hour, s->integration_per_day };
+    return l;
+}
+
+int automation_manager_integration_take(AutomationManager *m, int64_t now_ms, IntegrationCapScope *scope, int *retry_after_s) {
+    IntegrationLimits l = integration_limits(m);
+    return integration_caps_take(&m->integration_caps, &l, now_ms, scope, retry_after_s);
+}
+
+void automation_manager_integration_seed(AutomationManager *m, int64_t at_ms, int64_t now_ms) {
+    IntegrationLimits l = integration_limits(m);
+    integration_caps_seed(&m->integration_caps, &l, at_ms, now_ms);
+}
+
 /* The integration's token follows its switch: a new one while it is on (and each time tawk starts), none while it is off. */
 static void tick_integration(AutomationManager *m) {
     if (!automation_manager_integration_enabled(m) || !m->deps.integration_tokens) {
