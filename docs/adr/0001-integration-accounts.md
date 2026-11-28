@@ -40,7 +40,7 @@ One named integration, `corvus-studio`, may send text and links without per-mess
 10. **Kill switch.** One key in Settings turns the integration off. Turning it off cuts every integration session at once, revokes the token and refuses new connections. Turning it on is checked: the account must exist, run on the whatsmeow backend and be unlocked. The integration may switch itself off over the control socket, but never on, and cannot change any `[integration]` setting.
 11. **Audit.** Every integration send, asked, refused or sent, is a row in the automation log and shows in the Agentic tab history marked as an integration row, with the chat, the `client_ref` and a short excerpt of the text.
 12. **Events.** The integration subscribes to the designated account's events only, and always receives received messages. A `security_change` event is pushed when WhatsApp reports that a contact's security code changed or a new device was linked, so the integration can freeze that contact. The event is also noted to personal sessions.
-13. **Backend.** The integration is allowed only on the whatsmeow backend. On any other backend turning it on is refused. The Baileys sidecar is not supported, because its identity events are not mapped.
+13. **Backend.** The integration is allowed only on the whatsmeow backend. On any other backend turning it on is refused. The Baileys sidecar is not supported, because the security events come from whatsmeow only.
 14. **Unattended start.** The integration needs a running tawk with the database unlocked. After a restart the owner attaches the tmux session and types the passphrase. Nothing is stored unencrypted to avoid that. A watchdog restarts a crashed tawk into the same tmux session, which then waits at the lock screen.
 15. **Fail closed.** Where a rule is unclear, the stricter reading applies: an unknown origin, a missing setting, an unreadable log, an unparsable cap or a clock that runs backwards all lead to a refusal or an ask, never to an unattended send.
 
@@ -51,7 +51,7 @@ One named integration, `corvus-studio`, may send text and links without per-mess
 - The out-of-scope line and the boundary rule in INTENT name this ADR. No other integration can be added without a new record.
 - A send that is refused or asked appears to the integration as an ordinary error with a reason, so the caller can pause or alert the owner.
 - If tawk is locked after a restart, the studio sends nothing until the owner types the passphrase. That is accepted: the alternative is an unencrypted secret on disk.
-- Cap counting reads the automation log on start, so the log is part of the safety design and its integration rows are never pruned inside the daily window.
+- Cap counting reads the automation log on start, so the log is part of the safety design and its integration rows must stay for at least a day.
 - The designated account must be a number used only for the studio. Personal accounts are unreachable from an integration session by construction, not by configuration.
 
 <a id="Rejected options"></a>
