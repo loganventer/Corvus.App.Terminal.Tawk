@@ -134,6 +134,10 @@ static int at_save(IAdminTokenStore *self, const char *token) { (void)self; str_
 static void at_remove(IAdminTokenStore *self) { (void)self; admin_token[0] = '\0'; }
 static void at_destroy(IAdminTokenStore *self) { (void)self; }
 static IAdminTokenStore admin_tokens = { NULL, at_save, at_remove, at_destroy };
+static char integration_token[128];
+static int it_save(IAdminTokenStore *self, const char *token) { (void)self; str_copy(integration_token, sizeof(integration_token), token); return 0; }
+static void it_remove(IAdminTokenStore *self) { (void)self; integration_token[0] = '\0'; }
+static IAdminTokenStore integration_tokens = { NULL, it_save, it_remove, at_destroy };
 
 /* ---- the world under test ---------------------------------------------------- */
 
@@ -1907,6 +1911,90 @@ static void test_chat_tone(void) {
     cJSON_Delete(r);
 }
 
+/* hello for the integration: its token, its client name, its switch, and no way to borrow it from another origin. */
+static void test_integration_hello(void) {
+    char line[400];
+    cJSON *r;
+    int conn;
+
+    /* off by default */
+    conn = next_conn++;
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, conn, NULL };
+    say(conn, "{\"id\":\"ih1\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"anything\"}}");
+    r = reply("ih1");
+    CHECK(r && !strcmp(error_code(r), "not_allowed"), "the integration is not_allowed while it is off");
+    cJSON_Delete(r);
+
+    Settings s = *settings_manager_current(settings_mgr);
+    s.integration_enabled = 1;
+    str_copy(s.integration_account, sizeof(s.integration_account), "studio");
+    settings_manager_apply(settings_mgr, &s);
+    tick();                                          /* the token is written */
+    CHECK(strlen(integration_token) >= 64, "switched on, a token is written");
+    clear_outbox();
+
+    say(conn, "{\"id\":\"ih2\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"wrong\"}}");
+    r = reply("ih2");
+    CHECK(r && !strcmp(error_code(r), "bad_token"), "a wrong token answers bad_token");
+    cJSON_Delete(r);
+    say(conn, "{\"id\":\"ih3\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\"}}");
+    r = reply("ih3");
+    CHECK(r && !strcmp(error_code(r), "bad_token"), "no token answers bad_token");
+    cJSON_Delete(r);
+    snprintf(line, sizeof(line), "{\"id\":\"ih4\",\"op\":\"hello\",\"args\":{\"client\":\"someone-else\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"%s\"}}", integration_token);
+    say(conn, line);
+    r = reply("ih4");
+    CHECK(r && !strcmp(error_code(r), "bad_token"), "the right token under another client name is refused");
+    cJSON_Delete(r);
+    say(conn, "{\"id\":\"ih5\",\"op\":\"list_chats\",\"args\":{}}");
+    r = reply("ih5");
+    CHECK(r && !strcmp(error_code(r), "hello_first"), "after those refusals the connection is still not greeted");
+    cJSON_Delete(r);
+
+    snprintf(line, sizeof(line), "{\"id\":\"ih6\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"%s\"}}", integration_token);
+    say(conn, line);
+    r = reply("ih6");
+    CHECK(r && result(r), "the right token under the right name is greeted");
+    cJSON_Delete(r);
+
+    {
+        static const char *const KEYS[] = { "integration_enabled", "integration_account", "integration_per_minute", "integration_per_hour", "integration_per_day" };
+        for (int k = 0; k < 5; k++) {
+            snprintf(line, sizeof(line), "{\"id\":\"is%d\",\"op\":\"set_setting\",\"args\":{\"section\":\"integration\",\"key\":\"%s\",\"value\":\"1\"}}", k, KEYS[k]);
+            char id[16];
+            snprintf(id, sizeof(id), "is%d", k);
+            say(conn, line);
+            r = reply(id);
+            CHECK(r && !strcmp(error_code(r), "not_allowed"), "the integration itself cannot change any integration setting");
+            cJSON_Delete(r);
+        }
+    }
+
+    /* a token does not turn another origin into the integration, nor into anything else */
+    int spoof = next_conn++;
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, spoof, NULL };
+    snprintf(line, sizeof(line), "{\"id\":\"ih7\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"cli\",\"token\":\"%s\"}}", integration_token);
+    say(spoof, line);
+    r = reply("ih7");
+    CHECK(r && result(r), "a cli hello with the token is greeted");
+    cJSON_Delete(r);
+    tick();
+    CHECK(automation_manager_status(automation)->cli_sessions >= 1, "and is counted as a shell command, still cli");
+    CHECK(!automation_manager_integration_token_ok(automation, "") , "an empty token is never ok");
+
+    /* switched off, the token stops working at once */
+    s = *settings_manager_current(settings_mgr);
+    s.integration_enabled = 0;
+    settings_manager_apply(settings_mgr, &s);
+    int late = next_conn++;
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, late, NULL };
+    snprintf(line, sizeof(line), "{\"id\":\"ih8\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"%s\"}}", integration_token);
+    say(late, line);
+    r = reply("ih8");
+    CHECK(r && !strcmp(error_code(r), "not_allowed"), "switched off, even the right token is not_allowed");
+    cJSON_Delete(r);
+}
+
 int main(void) {
     char dir[] = "/tmp/tawk-control-XXXXXX";
     if (!mkdtemp(dir)) return 1;
@@ -1976,7 +2064,7 @@ int main(void) {
     SchedulingManagerDeps sched_deps = { scheduled };
     SchedulingManager *scheduling = scheduling_manager_create(&sched_deps);
     IChatPrefsStore *chat_prefs = sqlite_chat_prefs_store_create(db);
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs) };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), &integration_tokens };
     automation = automation_manager_create(&automation_deps);
     automation_manager_set_chat_rule(automation, HIDDEN, CHAT_AGENT_HIDDEN);   /* kept from agents by its rule */
     queue = approval_queue_create();
@@ -2025,6 +2113,7 @@ int main(void) {
     test_owner_chat();                              /* before the rate is used up */
     test_rate();
     test_tldr();
+    test_integration_hello();
 
     control_server_destroy(server);
     approval_queue_destroy(queue);

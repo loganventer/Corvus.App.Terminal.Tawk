@@ -17,6 +17,7 @@
 #define RETRY_LISTEN_MS  5000
 #define CHECK_MS         500
 #define PLAYED_AT_RECEIPTS 256
+#define INTEGRATION_CLIENT_NAME "corvus-studio"
 
 static const ControlOpEntry OPS[] = {
     { "list_chats",             control_op_list_chats, 1 },
@@ -232,15 +233,23 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
     const char *origin = control_codec_string(req->args, "origin");
     ControlOrigin parsed = CONTROL_ORIGIN_MCP;
     if (origin && control_origin_parse(origin, &parsed) != 0) {
-        control_fail(s, session->conn, req->id, "bad_request", "\"origin\" is mcp or cli");
-        return;
-    }
-    /* The integration origin is only ever granted by its own token (ADR 0001). Until that check exists, nobody can claim it. */
-    if (origin && parsed == CONTROL_ORIGIN_INTEGRATION) {
-        control_fail(s, session->conn, req->id, "not_allowed", "The integration origin needs its token");
+        control_fail(s, session->conn, req->id, "bad_request", "\"origin\" is mcp, cli or integration");
         return;
     }
     const char *client = control_codec_string(req->args, "client");
+    /* The integration origin is granted only by its own token, to the one declared client, and only while it is switched on
+     * (ADR 0001). Every refusal leaves the connection as it was: not greeted. */
+    if (origin && parsed == CONTROL_ORIGIN_INTEGRATION) {
+        if (!automation_manager_integration_enabled(s->deps.automation)) {
+            control_fail(s, session->conn, req->id, "not_allowed", "integration is off");
+            return;
+        }
+        if (!client || strcmp(client, INTEGRATION_CLIENT_NAME) != 0 ||
+            !automation_manager_integration_token_ok(s->deps.automation, control_codec_string(req->args, "token"))) {
+            control_fail(s, session->conn, req->id, "bad_token", "The integration token was missing or wrong");
+            return;
+        }
+    }
     session->origin = parsed;
     str_copy(session->client, sizeof(session->client), client && *client ? client : control_origin_name(parsed));
     str_strip_controls(session->client);
@@ -267,7 +276,7 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
     str_strip_controls(session->version);
     session->greeted = 1;
     s->changed = 1;
-    if (parsed == CONTROL_ORIGIN_MCP) {
+    if (parsed == CONTROL_ORIGIN_MCP || parsed == CONTROL_ORIGIN_INTEGRATION) {
         automation_manager_record(s->deps.automation, parsed, session->client, "hello", "", "", AUTOMATION_OUTCOME_CONNECTED);
     }
 
