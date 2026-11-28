@@ -85,6 +85,12 @@ static const ControlOpEntry OPS[] = {
     { "unsubscribe",            control_op_unsubscribe, 0 },
 };
 
+int control_server_op_count(void) { return (int)(sizeof(OPS) / sizeof(OPS[0])); }
+
+const char *control_server_op_name(int index) {
+    return index >= 0 && index < control_server_op_count() ? OPS[index].name : NULL;
+}
+
 /* ---- shared helpers ----------------------------------------------------- */
 
 const Settings *control_settings(ControlServer *s) { return settings_manager_current(s->deps.settings); }

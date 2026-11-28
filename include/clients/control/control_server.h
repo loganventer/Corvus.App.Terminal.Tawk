@@ -20,4 +20,8 @@ void           control_server_destroy(ControlServer *server);
 int            control_server_tick(ControlServer *server);
 IFrameHook    *control_server_frame_hook(ControlServer *server);
 
+/* The operations the protocol offers, by name (hello is handled before the table and is not in it). */
+int            control_server_op_count(void);
+const char    *control_server_op_name(int index);
+
 #endif
