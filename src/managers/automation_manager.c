@@ -1,4 +1,5 @@
 #include "managers/automation_manager.h"
+#include "utilities/secure_compare.h"
 #include "engines/automation_policy.h"
 #include "engines/chat_agent_rules.h"
 #include "engines/chat_reference_resolver.h"
@@ -216,19 +217,11 @@ void automation_manager_tick(AutomationManager *m) {
     LOG_INFO("automation: access is admin; a new admin token was written");
 }
 
-/* Compares every byte whatever they are, so the time taken says nothing about where they differ. */
-static int same_token(const char *have, const char *shown) {
-    size_t n = strlen(have), k = shown ? strlen(shown) : 0;
-    unsigned char diff = (unsigned char)(n != k);
-    for (size_t i = 0; i < n; i++) diff |= (unsigned char)(have[i] ^ (i < k ? shown[i] : 0));
-    return n > 0 && diff == 0;
-}
-
 SelfApprovalVerdict automation_manager_self_approve(AutomationManager *m, const char *op, const Chat *chat,
                                                     const char *token, int64_t now_ms, int *retry_after_s) {
     SelfApprovalVerdict verdict = automation_policy_self_approval(eff(m), op, chat);
     if (verdict == SELF_APPROVAL_OFF) return verdict;
-    if (!same_token(m->admin_token, token)) return SELF_APPROVAL_BAD_TOKEN;
+    if (!secure_compare(m->admin_token, token)) return SELF_APPROVAL_BAD_TOKEN;
     if (verdict != SELF_APPROVAL_ALLOW) return verdict;
     if (!hourly_quota_take(&m->self_approvals, eff(m)->automation_self_per_hour, now_ms, retry_after_s)) return SELF_APPROVAL_RATE_LIMITED;
     return SELF_APPROVAL_ALLOW;
