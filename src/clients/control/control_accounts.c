@@ -74,7 +74,8 @@ AccountId control_account_at(ControlServer *s, int index) {
 void control_account_label(ControlServer *s, char *out, size_t size) {
     out[0] = '\0';
     Account account;
-    if (control_account_count(s) < 2 || account_roster_manager_get(s->deps.roster, s->account, &account) != 0) return;
+    /* With several accounts it says which; the integration's one account is always named, so you see where its request is for. */
+    if ((control_account_count(s) < 2 && s->view != CONTROL_VIEW_INTEGRATION) || !several(s) || account_roster_manager_get(s->deps.roster, s->account, &account) != 0) return;
     str_copy(out, size, account.label);
 }
 

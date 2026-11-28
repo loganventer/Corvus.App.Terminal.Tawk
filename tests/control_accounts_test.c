@@ -3,6 +3,7 @@
  * open to it, a request is served by the account it names or by the default
  * one, each account's own access level decides what may be done there, a
  * send goes out through the right account, and events say whose they are. */
+#include <time.h>
 #include "clients/control/control_server.h"
 #include "clients/tui/approval_queue.h"
 #include "cJSON.h"
@@ -144,6 +145,7 @@ static IAccountDirectory directory = { NULL, dir_count, dir_at, dir_find, dir_st
 
 static IControlTransport transport = { NULL, ft_listen, ft_stop, ft_poll, ft_send, ft_close, NULL };
 static SettingsManager *settings_mgr;
+static IAutomationLog *test_log;
 static AccountRosterManager *roster;
 static AutomationManager *automation;
 static ApprovalQueue *queue;
@@ -729,7 +731,6 @@ static void test_integration_scope(AccountId work, AccountId closed) {
 
 /* Unattended sends: text and links to a number that has written go out with no approval; everything else asks. */
 static void test_integration_send(AccountId closed) {
-    (void)closed;
     set_integration(1, "private");
     World *w = &worlds[2];
     add_chat(w, "27820000077@s.whatsapp.net", "Quiet");       /* a chat nobody has written in */
@@ -756,9 +757,15 @@ static void test_integration_send(AccountId closed) {
 
     say(studio, "{\"id\":\"u3\",\"op\":\"send_message\",\"args\":{\"chat\":\"Quiet\",\"text\":\"hello?\"}}");
     CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a chat that never wrote to the account waits for you");
+    const ApprovalRequest *card = approval_queue_at(queue, 0);
+    CHECK(card && card->origin == CONTROL_ORIGIN_INTEGRATION && !strcmp(card->client, "corvus-studio") && card->account == closed && !strcmp(card->account_label, "private"),
+          "the approval card names the integration, its client and its account");
+    cJSON *waiting = event("approval");
+    CHECK(waiting != NULL, "and the integration is told it is waiting");
+    cJSON_Delete(waiting);
     answer_first(0);
     r = reply("u3");
-    CHECK(r && !ok(r) && w->texts == before + 2, "and is not sent when you decline");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "declined") && w->texts == before + 2, "when you decline, the integration is told declined and nothing is sent");
     cJSON_Delete(r);
     clear_outbox();
 
@@ -767,13 +774,29 @@ static void test_integration_send(AccountId closed) {
     answer_first(0);
     clear_outbox();
 
+    say(studio, "{\"id\":\"uf\",\"op\":\"send_file\",\"args\":{\"chat\":\"" MOM "\",\"path\":\"/etc/hosts\"}}");
+    r = reply("uf");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_allowed") && approval_queue_count(queue) == 0 && w->texts == before + 2, "a file is refused outright: it is never sent, asked or unattended");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    add_chat(w, "27829999999@s.whatsapp.net", "27829999999");
+    incoming(w, "N1", "27829999999@s.whatsapp.net", "hello, are you open?");
+    tick();
+    clear_outbox();
+    say(studio, "{\"id\":\"un\",\"op\":\"send_message\",\"args\":{\"chat\":\"27829999999@s.whatsapp.net\",\"text\":\"Yes, we are\"}}");
+    r = reply("un");
+    CHECK(ok(r) && approval_queue_count(queue) == 0 && w->texts == before + 3, "the same number, once it has written to the account, is answered unattended");
+    cJSON_Delete(r);
+    clear_outbox();
+
     char big[5200];
     memset(big, 'a', sizeof(big));
     big[5000] = '\0';
     char line[5600];
     snprintf(line, sizeof(line), "{\"id\":\"u5\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"%s\"}}", big);
     say(studio, line);
-    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a 5000-byte text waits for you");
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 3, "a 5000-byte text waits for you");
     answer_first(0);
     clear_outbox();
 
@@ -801,6 +824,81 @@ static void test_integration_send(AccountId closed) {
     s.integration_per_minute = 10;
     settings_manager_apply(settings_mgr, &s);
 
+    set_integration(0, "");
+}
+
+/* One send from the integration: "ok", or the scope of the cap that refused it ("minute", "hour", "day"), or the error code. */
+static const char *integration_send(int conn, const char *id, char *out, size_t size) {
+    char line[300];
+    snprintf(line, sizeof(line), "{\"id\":\"%s\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"cap test\"}}", id);
+    say(conn, line);
+    cJSON *r = reply(id);
+    out[0] = '\0';
+    if (ok(r)) str_copy(out, size, "ok");
+    else if (r) {
+        const cJSON *scope = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "error"), "scope");
+        str_copy(out, size, cJSON_IsString(scope) ? scope->valuestring : error_code(r));
+        const cJSON *retry = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "error"), "retry_after");
+        if (!cJSON_IsNumber(retry) && !strcmp(error_code(r), "rate_limited")) str_copy(out, size, "no retry_after");
+    }
+    cJSON_Delete(r);
+    clear_outbox();
+    return out;
+}
+
+/* Each cap refuses with its own scope, and a refusal never turns into a question for you. */
+static void test_integration_caps(void) {
+    char got[32];
+    set_integration(1, "private");
+    int studio = integration_client();
+    clear_outbox();
+    Settings s = *settings_manager_current(settings_mgr);
+
+    /* the minute: counted again from the log when switched on, so a limit of one is already used up */
+    s.integration_per_minute = 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "m1", got, sizeof(got)), "minute"), "a send past the minute cap answers rate_limited with scope minute");
+    CHECK(approval_queue_count(queue) == 0, "and asks nobody");
+
+    /* the hour */
+    s.integration_per_minute = 60;
+    s.integration_per_hour = 240;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    int64_t *times = malloc(sizeof(int64_t) * 6000);
+    int64_t now_s = (int64_t)time(NULL);
+    int sent = 0;
+    /* how many DONE sends the log holds in the last hour = what the caps start with */
+    int in_log = times ? test_log->times_since(test_log, CONTROL_ORIGIN_INTEGRATION, "corvus-studio", "send_message", AUTOMATION_OUTCOME_DONE, now_s - 3600, times, 6000) : 0;
+    free(times);
+    s.integration_per_hour = in_log + 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "h1", got, sizeof(got)), "ok"), "one more fits in the hour");
+    sent++;
+    CHECK(!strcmp(integration_send(studio, "h2", got, sizeof(got)), "hour") && approval_queue_count(queue) == 0, "the next answers scope hour, and asks nobody");
+
+    /* the day */
+    s.integration_per_hour = 240;
+    s.integration_per_day = in_log + sent + 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "d1", got, sizeof(got)), "ok"), "one more fits in the day");
+    CHECK(!strcmp(integration_send(studio, "d2", got, sizeof(got)), "day") && approval_queue_count(queue) == 0, "the next answers scope day, and asks nobody");
+
+    s.integration_per_minute = 10;
+    s.integration_per_hour = 120;
+    s.integration_per_day = 800;
+    settings_manager_apply(settings_mgr, &s);
     set_integration(0, "");
 }
 
@@ -864,6 +962,7 @@ int main(void) {
     incoming(&worlds[1], "W1", MOM, "from work");
 
     IAutomationLog *log = sqlite_automation_log_create(db);
+    test_log = log;
     AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
@@ -889,6 +988,7 @@ int main(void) {
     test_transcripts_are_per_account(work);
     test_integration_scope(work, closed);
     test_integration_send(closed);
+    test_integration_caps();
     test_no_account_open();
 
     control_server_destroy(server);

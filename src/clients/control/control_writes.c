@@ -203,7 +203,7 @@ static int integration_write(ControlServer *s, ControlSession *session, ControlP
             record(s, p, AUTOMATION_OUTCOME_RATE_LIMITED);
             cJSON *extra = cJSON_CreateObject();
             cJSON_AddNumberToObject(extra, "retry_after", retry);
-            cJSON_AddStringToObject(extra, "cap", integration_cap_scope_name(scope));
+            cJSON_AddStringToObject(extra, "scope", integration_cap_scope_name(scope));
             control_reply(s, p->conn, control_codec_error(p->request_id, "rate_limited", "The integration's sending cap is reached", extra));
             control_pending_dispose(p);
             return 1;
