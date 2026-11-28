@@ -342,7 +342,8 @@ INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
                      $(BUILD)/tests/integration_settings_guard_test \
                      $(BUILD)/tests/integration_log_roundtrip_test \
                      $(BUILD)/tests/integration_allowlist_test \
-                     $(BUILD)/tests/integration_content_test
+                     $(BUILD)/tests/integration_content_test \
+                     $(BUILD)/tests/integration_first_contact_test
 
 TESTS += $(INTEGRATION_TESTS)
 
