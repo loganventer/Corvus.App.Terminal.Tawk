@@ -434,6 +434,24 @@ static void test_destructive_and_manage(void) {
     r = reply("x2");
     CHECK(r && !strcmp(error_code(r), "not_allowed"), "nor any setting that runs a program");
     cJSON_Delete(r);
+    {
+        static const char *const KEYS[] = { "integration_enabled", "integration_account", "integration_per_minute", "integration_per_hour", "integration_per_day" };
+        static const char *const VALUES[] = { "true", "studio", "60", "240", "5000" };
+        for (int k = 0; k < 5; k++) {
+            char req[256];
+            snprintf(req, sizeof(req), "{\"id\":\"ig%d\",\"op\":\"set_setting\",\"args\":{\"section\":\"integration\",\"key\":\"%s\",\"value\":\"%s\"}}", k, KEYS[k], VALUES[k]);
+            char id[16];
+            snprintf(id, sizeof(id), "ig%d", k);
+            say(conn, req);
+            r = reply(id);
+            CHECK(r && !strcmp(error_code(r), "not_allowed"), "a model cannot change any integration setting");
+            cJSON_Delete(r);
+            say(shell, req);
+            r = reply(id);
+            CHECK(r && !strcmp(error_code(r), "not_allowed"), "nor can your shell commands");
+            cJSON_Delete(r);
+        }
+    }
     say(conn, "{\"id\":\"x3\",\"op\":\"set_setting\",\"args\":{\"section\":\"appearance\",\"key\":\"use_24h_clock\",\"value\":\"off\"}}");
     answer_first(1, NULL, 0);
     r = reply("x3");
