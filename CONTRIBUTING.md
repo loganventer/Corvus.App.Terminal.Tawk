@@ -1,6 +1,6 @@
 # Contributing
 
-Issues and pull requests are welcome. This page holds the rules the code follows and what a change needs before it is merged. [ARCHITECTURE](ARCHITECTURE.md) describes every layer and component, and [HOW_IT_WORKS](HOW_IT_WORKS.md) shows the flows.
+Issues and pull requests are welcome. This page holds the rules the code follows and what a change needs before it is merged. [ARCHITECTURE](ARCHITECTURE.md) describes every layer and component, and [HOW_IT_WORKS](HOW_IT_WORKS.md) shows the flows. Lasting decisions are recorded in the [decision records](docs/adr/README.md).
 
 ## Contents
 
