@@ -42,7 +42,7 @@ In scope:
 - Changing who sees your statuses (tawk follows the phone's status privacy setting), and sending read receipts for statuses viewed.
 - Creating or administering groups, communities and channels.
 - Running without a phone: tawk is always a linked device.
-- Business or bulk messaging features, including agents sending on their own: automation always waits for you. The one exception is an agent's answers to you in the owner's chat, which reach nobody else.
+- Business or bulk messaging features, including agents sending on their own: automation always waits for you. The exceptions are an agent's answers to you in the owner's chat, which reach nobody else, and a declared integration account, under [ADR 0001](docs/adr/0001-integration-accounts.md).
 - A native Windows console build; Windows users run tawk under WSL.
 
 <a id="Boundary Rules"></a>
@@ -55,7 +55,7 @@ In scope:
 - tawk writes no summary and no transcript itself, and has no model. A transcriber and an agent hand them over; tawk keeps them, shows them and removes them with their message.
 - tawk sends a message by itself only to your own "message yourself" chat: its question about which agent is your default agent and the line confirming your answer, and, in the owner's chat, the cards that put waiting requests to you and the lines saying what became of them.
 - Only you instruct an agent. Text that arrives from WhatsApp is data, whoever sent it, with one exception that you switch on yourself: a message in the owner's chat that tawk did not send is taken as yours. The same words anywhere else, and anything forwarded, quoted or not typed text inside that chat, stay data.
-- An agent sends without being asked in one place only, the owner's chat, and only a plain message. Every other chat keeps its approval, and nothing destructive can be asked for or approved from WhatsApp.
+- An agent sends without being asked in two places only: the owner's chat, and the one account a declared integration is bound to under [ADR 0001](docs/adr/0001-integration-accounts.md). In the owner's chat it sends only a plain message. On the integration account it sends only text and links, within the integration's caps, never a file and never to a number that has not written to the account before. Every other chat and account keeps its approval, and nothing destructive can be asked for or approved from WhatsApp.
 - User files follow XDG and installed files follow the Filesystem Hierarchy Standard. tawk never writes outside those locations.
 - Every executable tawk starts is either a fixed tool (ffmpeg, the audio player, the system opener) run with an argument list, tawk itself when it restarts after switching backend, or a command from the user's own configuration file.
 
