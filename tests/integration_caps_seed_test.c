@@ -28,7 +28,7 @@ static void put(IAutomationLog *log, int64_t at, ControlOrigin origin, const cha
 }
 
 static AutomationManager *start(IAutomationLog *log, Settings *s) {
-    AutomationManagerDeps deps = { log, s, NULL, NULL, NULL };
+    AutomationManagerDeps deps = { log, s, NULL, NULL, NULL, NULL };
     AutomationManager *m = automation_manager_create(&deps);
     automation_manager_tick(m);
     return m;

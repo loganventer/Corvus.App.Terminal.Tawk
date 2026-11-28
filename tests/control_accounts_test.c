@@ -16,6 +16,7 @@
 #include "resource_access/json_theme_repository.h"
 #include "resource_access/sqlite_account_store.h"
 #include "resource_access/sqlite_automation_log.h"
+#include "resource_access/sqlite_integration_sends.h"
 #include "resource_access/sqlite_chat_prefs_store.h"
 #include "resource_access/sqlite_transcript_store.h"
 #include "resource_access/sqlite_chat_store.h"
@@ -827,6 +828,57 @@ static void test_integration_send(AccountId closed) {
     set_integration(0, "");
 }
 
+/* A send with a client_ref goes out once: a repeat gets the first id back, with duplicate:true, and sends nothing. */
+static void test_integration_client_ref(AccountId closed) {
+    (void)closed;
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"r1\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 1 is ready\",\"client_ref\":\"out-1\"}}");
+    cJSON *a = reply("r1");
+    cJSON *ida = a ? cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(a, "result"), "id") : NULL;
+    CHECK(ok(a) && w->texts == before + 1 && cJSON_IsString(ida), "a send with a client_ref goes out and returns its id");
+    char first[128] = "";
+    if (cJSON_IsString(ida)) str_copy(first, sizeof(first), ida->valuestring);
+    cJSON_Delete(a);
+    clear_outbox();
+    say(studio, "{\"id\":\"r2\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 1 is ready\",\"client_ref\":\"out-1\"}}");
+    cJSON *b = reply("r2");
+    cJSON *res = b ? cJSON_GetObjectItemCaseSensitive(b, "result") : NULL;
+    cJSON *idb = res ? cJSON_GetObjectItemCaseSensitive(res, "id") : NULL;
+    cJSON *dup = res ? cJSON_GetObjectItemCaseSensitive(res, "duplicate") : NULL;
+    CHECK(ok(b) && w->texts == before + 1, "the same client_ref sends nothing again");
+    CHECK(cJSON_IsString(idb) && !strcmp(idb->valuestring, first) && first[0], "and returns the first message's id");
+    CHECK(cJSON_IsTrue(dup), "marked duplicate:true");
+    cJSON_Delete(b);
+    clear_outbox();
+    say(studio, "{\"id\":\"r3\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 2 is ready\",\"client_ref\":\"out-2\"}}");
+    cJSON *c = reply("r3");
+    CHECK(ok(c) && w->texts == before + 2, "a new client_ref is sent");
+    cJSON_Delete(c);
+    clear_outbox();
+    char longref[100];
+    memset(longref, 'x', 65);
+    longref[65] = '\0';
+    char line[400];
+    snprintf(line, sizeof(line), "{\"id\":\"r4\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"hi\",\"client_ref\":\"%s\"}}", longref);
+    say(studio, line);
+    cJSON *d = reply("r4");
+    CHECK(d && !ok(d) && !strcmp(error_code(d), "bad_request") && w->texts == before + 2, "a client_ref over 64 bytes is refused");
+    cJSON_Delete(d);
+    clear_outbox();
+    say(studio, "{\"id\":\"r5\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"hi\",\"client_ref\":\"\"}}");
+    d = reply("r5");
+    CHECK(d && !ok(d) && !strcmp(error_code(d), "bad_request"), "and an empty one");
+    cJSON_Delete(d);
+    clear_outbox();
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_CLOSED, studio, NULL };
+    tick();
+    set_integration(0, "");
+}
+
 /* One send from the integration: "ok", or the scope of the cap that refused it ("minute", "hour", "day"), or the error code. */
 static const char *integration_send(int conn, const char *id, char *out, size_t size) {
     char line[300];
@@ -963,7 +1015,7 @@ int main(void) {
 
     IAutomationLog *log = sqlite_automation_log_create(db);
     test_log = log;
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens, sqlite_integration_sends_create(db) };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
     /* The server looks for its socket file now and then; an ordinary file stands in for it. */
@@ -988,6 +1040,7 @@ int main(void) {
     test_transcripts_are_per_account(work);
     test_integration_scope(work, closed);
     test_integration_send(closed);
+    test_integration_client_ref(closed);
     test_integration_caps();
     test_no_account_open();
 

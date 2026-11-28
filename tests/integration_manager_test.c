@@ -19,7 +19,7 @@ int main(void) {
     settings_set_defaults(&s);
     Fake f = { "" };
     IAdminTokenStore store = { &f, fake_save, fake_remove, fake_destroy };
-    AutomationManagerDeps deps = { NULL, &s, NULL, NULL, &store };
+    AutomationManagerDeps deps = { NULL, &s, NULL, NULL, &store, NULL };
     AutomationManager *m = automation_manager_create(&deps);
 
     CHECK(!automation_manager_integration_enabled(m), "off by default");

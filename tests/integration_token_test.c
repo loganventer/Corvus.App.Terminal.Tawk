@@ -26,7 +26,7 @@ static IAdminTokenStore make_fake(Fake *f) {
 }
 
 static AutomationManager *make(Settings *s, IAdminTokenStore *store) {
-    AutomationManagerDeps deps = { NULL, s, NULL, NULL, store };
+    AutomationManagerDeps deps = { NULL, s, NULL, NULL, store, NULL };
     return automation_manager_create(&deps);
 }
 

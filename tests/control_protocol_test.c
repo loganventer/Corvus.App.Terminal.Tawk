@@ -2083,7 +2083,7 @@ int main(void) {
     SchedulingManagerDeps sched_deps = { scheduled };
     SchedulingManager *scheduling = scheduling_manager_create(&sched_deps);
     IChatPrefsStore *chat_prefs = sqlite_chat_prefs_store_create(db);
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), &integration_tokens };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), &integration_tokens, NULL };
     automation = automation_manager_create(&automation_deps);
     automation_manager_set_chat_rule(automation, HIDDEN, CHAT_AGENT_HIDDEN);   /* kept from agents by its rule */
     queue = approval_queue_create();

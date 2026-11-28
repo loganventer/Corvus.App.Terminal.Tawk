@@ -239,6 +239,17 @@ void automation_manager_integration_seed(AutomationManager *m, int64_t at_ms, in
     integration_caps_seed(&m->integration_caps, &l, at_ms, now_ms);
 }
 
+#define CLIENT_REF_KEEP_S (30 * 86400)
+
+int automation_manager_integration_sent(AutomationManager *m, const char *client_ref, int64_t now_s, char *id, unsigned long size) {
+    if (!m->deps.integration_sends) return 0;
+    return m->deps.integration_sends->find(m->deps.integration_sends, client_ref, now_s - CLIENT_REF_KEEP_S, id, size);
+}
+
+void automation_manager_integration_remember(AutomationManager *m, const char *client_ref, const char *message_id, int64_t now_s) {
+    if (m->deps.integration_sends) m->deps.integration_sends->remember(m->deps.integration_sends, client_ref, message_id, now_s);
+}
+
 /* The integration's token follows its switch: a new one while it is on (and each time tawk starts), none while it is off. */
 #define INTEGRATION_SEED_MAX 6000
 

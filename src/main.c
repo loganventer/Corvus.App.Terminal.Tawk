@@ -83,6 +83,7 @@
 #include "resource_access/sqlite_chat_prefs_store.h"
 #include "resource_access/file_admin_token_store.h"
 #include "resource_access/sqlite_automation_log.h"
+#include "resource_access/sqlite_integration_sends.h"
 #include "resource_access/sqlite_chat_store.h"
 #include "resource_access/sqlite_contact_store.h"
 #include "resource_access/sqlite_database.h"
@@ -588,7 +589,8 @@ int main(int argc, char **argv) {
     char integration_token_file[600];
     integration_token_path(integration_token_file, sizeof(integration_token_file));
     IAdminTokenStore *integration_tokens = file_admin_token_store_create(integration_token_file);
-    AutomationManagerDeps automation_deps = { automation_log, s, admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), integration_tokens };
+    AutomationManagerDeps automation_deps = { automation_log, s, admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), integration_tokens,
+                                              sqlite_integration_sends_create(db) };
     AutomationManager *automation = automation_manager_create(&automation_deps);
     ILabelStore *label_store = sqlite_label_store_create(db);
     LabelManager *labels = label_store ? label_manager_create(label_store) : NULL;

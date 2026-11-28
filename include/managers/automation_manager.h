@@ -88,6 +88,12 @@ int               automation_manager_integration_take(AutomationManager *mgr, in
 /* Counts a send made earlier (found in the log) against the caps. Oldest first, before the first take. */
 void              automation_manager_integration_seed(AutomationManager *mgr, int64_t at_ms, int64_t now_ms);
 
+/* A send the integration made earlier with this client_ref, within the last 30 days: 1 and its message id in `id`, 0 for none.
+ * An unreadable store counts as "found nothing" only when it is absent; a failing one answers -1 and the caller refuses. */
+int               automation_manager_integration_sent(AutomationManager *mgr, const char *client_ref, int64_t now_s, char *id, unsigned long size);
+/* Remembers the send made with this client_ref. */
+void              automation_manager_integration_remember(AutomationManager *mgr, const char *client_ref, const char *message_id, int64_t now_s);
+
 /* Keeps the admin token in step with the settings: a fresh one is written
  * when access becomes admin (and each time tawk starts), and it is removed
  * when access is anything else. Call it regularly. */

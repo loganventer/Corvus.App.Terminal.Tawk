@@ -32,6 +32,7 @@ static void make_v27(const char *path) {
     if (!db) { printf("FAIL: a new database opens\n"); failures++; return; }
     run(db, "ALTER TABLE chats RENAME COLUMN is_private TO soft_locked;"
             "DROP TABLE lock_secret;"
+            "DROP TABLE integration_sends;"
             "INSERT INTO chats (account_id, jid, name, soft_locked) VALUES (1, 'a@s.whatsapp.net', 'Hidden', 1);"
             "INSERT INTO chats (account_id, jid, name, soft_locked) VALUES (1, 'b@s.whatsapp.net', 'Open', 0);"
             "PRAGMA user_version = 27;", "the v27 database");
@@ -49,7 +50,7 @@ int main(void) {
     sqlite3 *db = sqlite_database_open(path, NULL);
     CHECK(db != NULL, "a v27 database opens");
     if (db) {
-        CHECK(scalar(db, "PRAGMA user_version") == 28, "it is now version 28");
+        CHECK(scalar(db, "PRAGMA user_version") == 29, "it is now version 29");
         CHECK(scalar(db, "SELECT is_private FROM chats WHERE jid = 'a@s.whatsapp.net'") == 1, "the soft-locked chat is private");
         CHECK(scalar(db, "SELECT is_private FROM chats WHERE jid = 'b@s.whatsapp.net'") == 0, "the other chat is not");
         CHECK(scalar(db, "SELECT count(*) FROM pragma_table_info('chats') WHERE name = 'soft_locked'") == 0, "the old column is gone");
