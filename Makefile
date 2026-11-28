@@ -347,7 +347,8 @@ INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
                      $(BUILD)/tests/window_counter_test \
                      $(BUILD)/tests/integration_caps_test \
                      $(BUILD)/tests/integration_policy_test \
-                     $(BUILD)/tests/integration_automation_policy_test
+                     $(BUILD)/tests/integration_automation_policy_test \
+                     $(BUILD)/tests/identity_debouncer_test
 
 TESTS += $(INTEGRATION_TESTS)
 
