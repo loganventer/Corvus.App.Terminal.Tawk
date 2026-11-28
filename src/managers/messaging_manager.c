@@ -1657,6 +1657,11 @@ int messaging_manager_get(MessagingManager *m, const char *message_id, Message *
     return m->deps.messages->get(m->deps.messages, message_id, out);
 }
 
+int messaging_manager_received_count(MessagingManager *m, const char *chat_jid) {
+    if (!chat_jid || !m->deps.messages->received_count) return -1;
+    return m->deps.messages->received_count(m->deps.messages, chat_jid);
+}
+
 int messaging_manager_edit(MessagingManager *m, const char *message_id, const char *text) {
     if (!text || !*text) return -1;
     Message msg;

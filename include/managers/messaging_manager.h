@@ -80,6 +80,8 @@ int            messaging_manager_send_text_to(MessagingManager *mgr, const char 
 int            messaging_manager_edit(MessagingManager *mgr, const char *message_id, const char *text);
 /* A copy of one stored message; free it with message_dispose. */
 int            messaging_manager_get(MessagingManager *mgr, const char *message_id, Message *out);
+/* How many messages of a chat were written by someone else; -1 when unknown. */
+int            messaging_manager_received_count(MessagingManager *mgr, const char *chat_jid);
 /* True when the message is ours, text, not deleted and young enough to edit. */
 int            messaging_manager_can_edit(MessagingManager *mgr, const Message *msg);
 /* Delete for everyone: your own messages, within WhatsApp's time limit. */

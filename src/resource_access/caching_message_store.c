@@ -125,6 +125,11 @@ static int cm_reassign_jid(IMessageStore *self, const char *from, const char *to
     return c->inner->reassign_jid(c->inner, from, to);
 }
 
+static int cm_received_count(IMessageStore *self, const char *jid) {
+    CachingMessages *c = self->ctx;
+    return c->inner->received_count(c->inner, jid);
+}
+
 static void cm_destroy(IMessageStore *self) {
     if (!self) return;
     CachingMessages *c = self->ctx;
@@ -155,6 +160,7 @@ IMessageStore *caching_message_store_create(IMessageStore *inner, int chats) {
     s->edit_text = cm_edit_text;
     s->remove = cm_remove;
     s->remove_chat = cm_remove_chat;
+    s->received_count = cm_received_count;
     s->destroy = cm_destroy;
     return s;
 }

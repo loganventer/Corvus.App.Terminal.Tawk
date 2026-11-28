@@ -350,6 +350,15 @@ static int store_reassign_jid(IMessageStore *self, const char *from, const char 
     return 0;
 }
 
+static int store_received_count(IMessageStore *self, const char *jid) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite_account_scope_prepare(scope_of(self), "SELECT count(*) FROM messages WHERE account_id = {acct} AND chat_jid = ? AND from_me = 0", &st) != SQLITE_OK) return -1;
+    sqlite3_bind_text(st, 1, jid, -1, SQLITE_TRANSIENT);
+    int count = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
+    sqlite3_finalize(st);
+    return count;
+}
+
 static void store_destroy(IMessageStore *self) {
     if (!self) return;
     sqlite_account_scope_destroy(scope_of(self));
@@ -373,6 +382,7 @@ IMessageStore *sqlite_message_store_create(sqlite3 *db, AccountId account) {
     s->edit_text = store_edit_text;
     s->remove = store_remove;
     s->remove_chat = store_remove_chat;
+    s->received_count = store_received_count;
     s->destroy = store_destroy;
     return s;
 }
