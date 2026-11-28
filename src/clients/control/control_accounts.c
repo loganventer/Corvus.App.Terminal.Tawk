@@ -12,12 +12,46 @@
 
 static int several(ControlServer *s) { return s->deps.directory && s->deps.roster; }
 
+ControlView control_view_of(ControlOrigin origin) {
+    return origin == CONTROL_ORIGIN_INTEGRATION ? CONTROL_VIEW_INTEGRATION : CONTROL_VIEW_PERSONAL;
+}
+
+/* The account the integration is bound to: the one whose label the setting names. It is set apart even
+ * while the integration is off, so a personal agent never reaches it. */
+AccountId control_integration_account(ControlServer *s) {
+    const char *label = automation_manager_integration_account(s->deps.automation);
+    if (!several(s) || !label || !label[0]) return ACCOUNT_ID_NONE;
+    Account all[ACCOUNT_MAX];
+    int n = account_roster_manager_list(s->deps.roster, all, ACCOUNT_MAX);
+    for (int i = 0; i < n; i++) if (account_label_same(all[i].label, label)) return all[i].id;
+    return ACCOUNT_ID_NONE;
+}
+
+/* Whether the current view takes in this account. */
+static int in_view(ControlServer *s, const Account *account) {
+    int bound = account->id == control_integration_account(s);
+    int on = automation_manager_integration_enabled(s->deps.automation);
+    switch (s->view) {
+        case CONTROL_VIEW_INTEGRATION: return bound && on;
+        case CONTROL_VIEW_ALL:         return bound ? on : account_agent_policy_visible(account, control_settings(s));
+        case CONTROL_VIEW_PERSONAL:    break;
+    }
+    return !bound && account_agent_policy_visible(account, control_settings(s));
+}
+
+int control_session_sees_account(ControlServer *s, const ControlSession *session) {
+    AccountId bound = control_integration_account(s);
+    int here = bound != ACCOUNT_ID_NONE && s->account == bound;
+    if (session->origin == CONTROL_ORIGIN_INTEGRATION) return here && automation_manager_integration_enabled(s->deps.automation);
+    return !here;
+}
+
 /* The accounts agents may use, in id order. Returns how many. */
 static int visible_accounts(ControlServer *s, Account *out) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(s->deps.roster, all, ACCOUNT_MAX), kept = 0;
     for (int i = 0; i < n; i++) {
-        if (!account_agent_policy_visible(&all[i], control_settings(s))) continue;
+        if (!in_view(s, &all[i])) continue;
         if (!s->deps.directory->find(s->deps.directory, all[i].id)) continue;     /* not running */
         out[kept++] = all[i];
     }
@@ -25,13 +59,13 @@ static int visible_accounts(ControlServer *s, Account *out) {
 }
 
 int control_account_count(ControlServer *s) {
-    if (!several(s)) return 1;
+    if (!several(s)) return s->view == CONTROL_VIEW_INTEGRATION ? 0 : 1;
     Account seen[ACCOUNT_MAX];
     return visible_accounts(s, seen);
 }
 
 AccountId control_account_at(ControlServer *s, int index) {
-    if (!several(s)) return index == 0 ? ACCOUNT_ID_FIRST : ACCOUNT_ID_NONE;
+    if (!several(s)) return index == 0 && s->view != CONTROL_VIEW_INTEGRATION ? ACCOUNT_ID_FIRST : ACCOUNT_ID_NONE;
     Account seen[ACCOUNT_MAX];
     int n = visible_accounts(s, seen);
     return index >= 0 && index < n ? seen[index].id : ACCOUNT_ID_NONE;
@@ -55,7 +89,7 @@ int control_any_admin(ControlServer *s) {
 }
 
 AccountId control_default_account(ControlServer *s) {
-    if (!several(s)) return ACCOUNT_ID_FIRST;
+    if (!several(s)) return s->view == CONTROL_VIEW_INTEGRATION ? ACCOUNT_ID_NONE : ACCOUNT_ID_FIRST;
     Account seen[ACCOUNT_MAX];
     int n = visible_accounts(s, seen);
     for (int i = 0; i < n; i++) if (seen[i].is_primary) return seen[i].id;
@@ -63,11 +97,12 @@ AccountId control_default_account(ControlServer *s) {
 }
 
 int control_serve_account(ControlServer *s, AccountId id) {
-    if (!several(s)) return 0;                              /* the one account, served as it always was */
+    if (!several(s)) return s->view == CONTROL_VIEW_INTEGRATION ? -1 : 0;   /* the one account, served as it always was */
     Account account;
     if (account_roster_manager_get(s->deps.roster, id, &account) != 0) return -1;
     const Settings *settings = control_settings(s);
-    if (!account_agent_policy_visible(&account, settings)) return -1;
+    if (!in_view(s, &account)) return -1;
+    const int bound = account.id == control_integration_account(s);
     const AccountServices *sv = s->deps.directory->find(s->deps.directory, id);
     if (!sv) return -1;
     s->deps.messaging = sv->messaging;
@@ -84,8 +119,10 @@ int control_serve_account(ControlServer *s, AccountId id) {
     log_context_set(control_account_count(s) > 1 ? account.label : NULL);
     char own[1024];
     account_roster_manager_self_approval_chats(s->deps.roster, id, own, sizeof(own));
-    automation_manager_serve(s->deps.automation, id, account_agent_access_name(account_agent_policy_access(&account, settings)),
-                             account_agent_policy_self_chats(&account, own, settings));
+    /* The integration's account is judged by the integration policy; the account itself lets it send and nothing more. */
+    automation_manager_serve(s->deps.automation, id,
+                             bound ? account_agent_access_name(ACCOUNT_AGENT_SEND) : account_agent_access_name(account_agent_policy_access(&account, settings)),
+                             bound ? "" : account_agent_policy_self_chats(&account, own, settings));
     return 0;
 }
 
@@ -106,7 +143,7 @@ static AccountId named(ControlServer *s, const cJSON *ref) {
 }
 
 int control_request_account(ControlServer *s, const ControlSession *session, const ControlRequest *req) {
-    if (!several(s)) return 0;
+    if (!several(s) && s->view != CONTROL_VIEW_INTEGRATION) return 0;
     const cJSON *ref = req->args ? cJSON_GetObjectItemCaseSensitive(req->args, "account") : NULL;
     AccountId id = ref && !cJSON_IsNull(ref) ? named(s, ref) : control_default_account(s);
     if (id == ACCOUNT_ID_NONE || control_serve_account(s, id) != 0) {

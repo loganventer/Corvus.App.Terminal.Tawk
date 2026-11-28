@@ -45,7 +45,7 @@ int main(void) {
     str_copy(s.automation_access, sizeof(s.automation_access), "read");
     CHECK(automation_policy_write(&s, I, WRITE_KIND_SEND) == AUTOMATION_VERDICT_ASK, "also with read access");
 
-    AutomationManagerDeps deps = { NULL, &s, NULL, NULL };
+    AutomationManagerDeps deps = { NULL, &s, NULL, NULL, NULL };
     AutomationManager *m = automation_manager_create(&deps);
     s.automation_mask_codes = 1;
     CHECK(automation_manager_masks(m, I) && automation_manager_masks(m, CONTROL_ORIGIN_MCP) && !automation_manager_masks(m, CONTROL_ORIGIN_CLI), "codes and card numbers are masked for the integration as for a model");

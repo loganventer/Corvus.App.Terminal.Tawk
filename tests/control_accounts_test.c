@@ -50,6 +50,7 @@ static ControlInbound inbox[64];
 static int inbox_count;
 static char *outbox[MAX_LINES];
 static int outbox_count;
+static int outbox_conn[MAX_LINES];     /* who each line went to */
 
 static int ft_listen(IControlTransport *self, const char *path, char *why, unsigned long size) { (void)self; (void)path; (void)why; (void)size; return 0; }
 static void ft_stop(IControlTransport *self) { (void)self; }
@@ -62,8 +63,8 @@ static int ft_poll(IControlTransport *self, ControlInbound *out, int max) {
     return n;
 }
 static int ft_send(IControlTransport *self, int conn, const char *line) {
-    (void)self; (void)conn;
-    if (outbox_count < MAX_LINES) outbox[outbox_count++] = str_dup(line);
+    (void)self;
+    if (outbox_count < MAX_LINES) { outbox_conn[outbox_count] = conn; outbox[outbox_count++] = str_dup(line); }
     return 0;
 }
 static void ft_close(IControlTransport *self, int conn) { (void)self; (void)conn; }
@@ -120,6 +121,10 @@ static int at_save(IAdminTokenStore *self, const char *token) { (void)self; str_
 static void at_remove(IAdminTokenStore *self) { (void)self; admin_token[0] = '\0'; }
 static void at_destroy(IAdminTokenStore *self) { (void)self; }
 static IAdminTokenStore admin_tokens = { NULL, at_save, at_remove, at_destroy };
+static char integration_token[128];
+static int it_save(IAdminTokenStore *self, const char *token) { (void)self; str_copy(integration_token, sizeof(integration_token), token); return 0; }
+static void it_remove(IAdminTokenStore *self) { (void)self; integration_token[0] = '\0'; }
+static IAdminTokenStore integration_tokens = { NULL, it_save, it_remove, at_destroy };
 
 /* ---- the directory the control client is handed ----------------------------- */
 
@@ -601,6 +606,127 @@ static void test_transcripts_are_per_account(AccountId work) {
     clear_outbox();
 }
 
+static void set_integration(int enabled, const char *account) {
+    Settings s = *settings_manager_current(settings_mgr);
+    s.integration_enabled = enabled;
+    str_copy(s.integration_account, sizeof(s.integration_account), account);
+    settings_manager_apply(settings_mgr, &s);
+    tick();
+}
+
+static int integration_client(void) {
+    int conn = next_conn++;
+    char line[400];
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, conn, NULL };
+    snprintf(line, sizeof(line), "{\"id\":\"h\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"%s\"}}", integration_token);
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_LINE, conn, str_dup(line) };
+    tick();
+    return conn;
+}
+
+/* The integration is bound to one account ("private", a closed one here) and sees nothing else; no personal agent sees that one. */
+static void test_integration_scope(AccountId work, AccountId closed) {
+    set_integration(1, "private");
+    CHECK(strlen(integration_token) >= 64, "the integration is switched on and has its token");
+    /* even with agent access on for the bound account, a personal agent does not see it */
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_ADMIN);
+
+    int personal = open_client();
+    cJSON *h = reply("h");
+    const cJSON *accounts = cJSON_GetObjectItemCaseSensitive(result(h), "accounts");
+    CHECK(ok(h) && cJSON_GetArraySize(accounts) == 2, "a personal agent still sees two accounts, not the integration's");
+    for (int i = 0; i < cJSON_GetArraySize(accounts); i++) {
+        const cJSON *label = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(accounts, i), "label");
+        CHECK(cJSON_IsString(label) && strcmp(label->valuestring, "private") != 0, "the integration's account is not among them");
+    }
+    cJSON_Delete(h);
+    clear_outbox();
+    char line[300];
+    snprintf(line, sizeof(line), "{\"id\":\"pa\",\"op\":\"list_chats\",\"args\":{\"account\":%d}}", closed);
+    say(personal, line);
+    cJSON *r = reply("pa");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "a personal agent naming the integration's account by id gets not_found");
+    cJSON_Delete(r);
+    say(personal, "{\"id\":\"pb\",\"op\":\"list_chats\",\"args\":{\"account\":\"private\"}}");
+    r = reply("pb");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and by label");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    int studio = integration_client();
+    h = reply("h");
+    accounts = cJSON_GetObjectItemCaseSensitive(result(h), "accounts");
+    CHECK(ok(h) && cJSON_GetArraySize(accounts) == 1, "the integration's hello lists one account");
+    const cJSON *label = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(accounts, 0), "label");
+    const cJSON *def = cJSON_GetObjectItemCaseSensitive(result(h), "default_account");
+    CHECK(cJSON_IsString(label) && !strcmp(label->valuestring, "private") && cJSON_IsNumber(def) && def->valueint == closed, "its own, which is also the default");
+    cJSON_Delete(h);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"la\",\"op\":\"list_accounts\"}");
+    r = reply("la");
+    CHECK(ok(r) && cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(result(r), "accounts")) == 1, "list_accounts gives that one only");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"lc\",\"op\":\"list_chats\"}");
+    r = reply("lc");
+    CHECK(ok(r) && chat_count(r) == 1, "list_chats with no account is the integration's account, with its one chat");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"rm\",\"op\":\"read_messages\",\"args\":{\"chat\":\"Boss\"}}");
+    r = reply("rm");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "a chat that exists only in another account is not found");
+    cJSON_Delete(r);
+    snprintf(line, sizeof(line), "{\"id\":\"rw\",\"op\":\"read_messages\",\"args\":{\"chat\":\"Boss\",\"account\":%d}}", work);
+    say(studio, line);
+    r = reply("rw");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "naming the work account for a read answers not_found");
+    cJSON_Delete(r);
+    snprintf(line, sizeof(line), "{\"id\":\"rf\",\"op\":\"list_chats\",\"args\":{\"account\":%d}}", ACCOUNT_ID_FIRST);
+    say(studio, line);
+    r = reply("rf");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and the first account too, by id");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"rl\",\"op\":\"list_chats\",\"args\":{\"account\":\"work\"}}");
+    r = reply("rl");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and by label");
+    cJSON_Delete(r);
+    int before = worlds[1].texts;
+    snprintf(line, sizeof(line), "{\"id\":\"sw\",\"op\":\"send_message\",\"args\":{\"chat\":\"Boss\",\"text\":\"hello\",\"account\":%d}}", work);
+    say(studio, line);
+    r = reply("sw");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found") && worlds[1].texts == before, "a write on another account answers not_found and sends nothing");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    /* events: the integration hears of its own account only, and nobody else hears of it */
+    say(studio, "{\"id\":\"sub\",\"op\":\"subscribe\",\"args\":{\"chats\":\"all\"}}");
+    say(personal, "{\"id\":\"sub2\",\"op\":\"subscribe\",\"args\":{\"chats\":\"all\"}}");
+    clear_outbox();
+    incoming(&worlds[1], "W77", BOSS, "for work only");
+    incoming(&worlds[0], "M77", MOM, "for main only");
+    incoming(&worlds[2], "S77", MOM, "for the studio");
+    tick();
+    usleep(1100 * 1000);
+    tick();
+    int studio_got_own = 0, studio_got_other = 0, personal_got_studio = 0, personal_got_other = 0;
+    for (int i = 0; i < outbox_count; i++) {
+        cJSON *o = cJSON_Parse(outbox[i]);
+        if (cJSON_GetObjectItemCaseSensitive(o, "evt") && account_id_of(o) != -1) {
+            int account = account_id_of(o);
+            if (outbox_conn[i] == studio) { if (account == closed) studio_got_own++; else studio_got_other++; }
+            if (outbox_conn[i] == personal) { if (account == closed) personal_got_studio++; else personal_got_other++; }
+        }
+        cJSON_Delete(o);
+    }
+    CHECK(studio_got_own >= 1, "the integration is told of a message to its own account");
+    CHECK(studio_got_other == 0, "and of nothing that happens in the work or the main account, messages and unread counts included");
+    CHECK(personal_got_other >= 2, "a personal agent still hears of the work and main accounts");
+    CHECK(personal_got_studio == 0, "and never of the integration's account");
+    clear_outbox();
+
+    set_integration(0, "");
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
+}
+
 static void test_no_account_open(void) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(roster, all, ACCOUNT_MAX);
@@ -661,7 +787,7 @@ int main(void) {
     incoming(&worlds[1], "W1", MOM, "from work");
 
     IAutomationLog *log = sqlite_automation_log_create(db);
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
     /* The server looks for its socket file now and then; an ordinary file stands in for it. */
@@ -684,6 +810,7 @@ int main(void) {
     test_self_approval_is_per_account();
     test_events_say_whose(work, closed);
     test_transcripts_are_per_account(work);
+    test_integration_scope(work, closed);
     test_no_account_open();
 
     control_server_destroy(server);

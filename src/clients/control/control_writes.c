@@ -35,6 +35,8 @@ static void allowance_key(const ControlPending *p, char *out, size_t size) {
 static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome done) {
     ControlFailure failure = { "failed", "" };
     /* It may have waited while other requests were served: back to the account it was asked of. */
+    const ControlView saved_view = s->view;
+    s->view = control_view_of(p->origin);
     if (p->account != ACCOUNT_ID_NONE && control_serve_account(s, p->account) != 0) {
         failure.code = "not_allowed";
         str_copy(failure.why, sizeof(failure.why), "That account is no longer open to agents");
@@ -49,6 +51,7 @@ static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome 
     if (!r) {
         record(s, p, AUTOMATION_OUTCOME_FAILED);
         control_fail(s, p->conn, p->request_id, failure.code ? failure.code : "failed", failure.why[0] ? failure.why : "It could not be done");
+        s->view = saved_view;
         return;
     }
     if (p->edited || p->disclaimed) {
@@ -59,6 +62,7 @@ static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome 
     record(s, p, done);
     control_tag_account(s, r);
     control_reply(s, p->conn, control_codec_ok(p->request_id, r));
+    s->view = saved_view;
 }
 
 /* Carries a write out, first adding the AI disclaimer under its words where the settings ask for one.

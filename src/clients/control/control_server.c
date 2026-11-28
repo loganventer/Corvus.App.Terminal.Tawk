@@ -251,6 +251,7 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
         }
     }
     session->origin = parsed;
+    s->view = control_view_of(parsed);
     str_copy(session->client, sizeof(session->client), client && *client ? client : control_origin_name(parsed));
     str_strip_controls(session->client);
     /* Several copies of one program may connect, one for each session of an agent: a label tells them apart. */
@@ -313,10 +314,12 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
 static void handle_line(ControlServer *s, int conn, const char *line) {
     ControlSession *session = control_session_of(s, conn);
     if (!session) return;
+    s->view = control_view_of(session->origin);              /* what this client may reach, until the request is answered */
     ControlRequest req;
     if (control_codec_parse(line, &req) != 0) {
         control_fail(s, conn, req.id, "bad_request", "Each line must be a JSON object with a string \"id\" and \"op\"");
         control_request_dispose(&req);
+        s->view = CONTROL_VIEW_PERSONAL;
         return;
     }
     if (strcmp(req.op, "hello") == 0) {
@@ -343,6 +346,7 @@ static void handle_line(ControlServer *s, int conn, const char *line) {
         }
     }
     control_request_dispose(&req);
+    s->view = CONTROL_VIEW_PERSONAL;
 }
 
 /* ---- connections -------------------------------------------------------- */

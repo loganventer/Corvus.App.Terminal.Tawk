@@ -21,8 +21,18 @@
 #define CONTROL_CONFIRM_MS        (5 * 60 * 1000)
 #define CONTROL_MAX_TEXT_BYTES    65536
 
+/* Which accounts a request or an event may reach (ADR 0001). The account the integration is bound to is
+ * visible to the integration alone, and the integration sees nothing else. Everything outside a request
+ * is looked at as a personal agent would, the safe side. */
+typedef enum ControlView {
+    CONTROL_VIEW_PERSONAL = 0,   /* every account open to agents, except the integration's */
+    CONTROL_VIEW_INTEGRATION,    /* the integration's account and no other */
+    CONTROL_VIEW_ALL             /* both: only for walking the accounts to collect what happened in them */
+} ControlView;
+
 struct ControlServer {
     ControlServerDeps   deps;
+    ControlView         view;
     IFrameHook          hook;
     ControlSession      sessions[CONTROL_MAX_SESSIONS];
     int                 session_count;
@@ -60,6 +70,12 @@ struct ControlServer {
 int   control_request_account(ControlServer *server, const ControlSession *session, const ControlRequest *req);
 /* Serves the account `id`; -1 when it is not running or closed to agents. */
 int   control_serve_account(ControlServer *server, AccountId id);
+/* The view a client of this origin has. */
+ControlView control_view_of(ControlOrigin origin);
+/* Whether `session` may be told about, or ask for, what is in the account being served. */
+int   control_session_sees_account(ControlServer *server, const ControlSession *session);
+/* The account the integration is bound to, or ACCOUNT_ID_NONE. */
+AccountId control_integration_account(ControlServer *server);
 /* The account served when a request names none: the primary one if agents may use it, else the first they may. */
 AccountId control_default_account(ControlServer *server);
 /* The accounts agents may use, as hello and list_accounts give them. */
