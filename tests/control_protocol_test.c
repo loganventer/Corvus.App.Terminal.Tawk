@@ -1970,6 +1970,24 @@ static void test_integration_hello(void) {
         }
     }
 
+    {
+        static const char *const OPS[] = { "set_setting", "approve", "post_status", "delete_chat", "send_file", "schedule_message", "draft_message", "block", "confirm", "reconnect" };
+        for (int k = 0; k < 10; k++) {
+            snprintf(line, sizeof(line), "{\"id\":\"ig%d\",\"op\":\"%s\",\"args\":{\"chat\":\"Mom\"}}", k, OPS[k]);
+            char id[16];
+            snprintf(id, sizeof(id), "ig%d", k);
+            int texts_before = texts, media_before = media_sent;
+            say(conn, line);
+            r = reply(id);
+            CHECK(r && !strcmp(error_code(r), "not_allowed") && texts == texts_before && media_sent == media_before, "an operation off the allowlist answers not_allowed and does nothing");
+            cJSON_Delete(r);
+            AutomationEntry *rows = NULL;
+            int n = 0;
+            automation_manager_recent(automation, 1, &rows, &n);
+            CHECK(n == 1 && rows[0].origin == CONTROL_ORIGIN_INTEGRATION && !strcmp(rows[0].op, OPS[k]) && rows[0].outcome == AUTOMATION_OUTCOME_REFUSED, "and the log says it was refused");
+            free(rows);
+        }
+    }
     /* a token does not turn another origin into the integration, nor into anything else */
     int spoof = next_conn++;
     inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, spoof, NULL };

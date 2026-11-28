@@ -3,6 +3,7 @@
 #include "engines/played_time.h"
 #include "clients/control/control_op_entry.h"
 #include "engines/client_version.h"
+#include "engines/integration_op_allowlist.h"
 #include "utilities/app_info.h"
 #include "utilities/clock_util.h"
 #include "utilities/log.h"
@@ -331,7 +332,13 @@ static void handle_line(ControlServer *s, int conn, const char *line) {
         for (size_t i = 0; i < sizeof(OPS) / sizeof(OPS[0]) && !entry; i++) {
             if (strcmp(OPS[i].name, req.op) == 0) entry = &OPS[i];
         }
-        if (entry && control_request_account(s, session, &req) != 0) {
+        if (entry && session->origin == CONTROL_ORIGIN_INTEGRATION &&
+            (!integration_op_allowed(req.op) || !automation_manager_integration_enabled(s->deps.automation))) {
+            /* Before any handler runs: the integration may do twelve things, and nothing at all once it is switched off. */
+            const char *chat = control_codec_string(req.args, "chat");
+            automation_manager_record(s->deps.automation, session->origin, session->client, req.op, chat ? chat : "", "", AUTOMATION_OUTCOME_REFUSED);
+            control_fail(s, conn, req.id, "not_allowed", integration_op_allowed(req.op) ? "integration is off" : "The integration may not do that");
+        } else if (entry && control_request_account(s, session, &req) != 0) {
             /* answered: it named an account it may not use */
         } else if (entry) {
             session->requests++;
