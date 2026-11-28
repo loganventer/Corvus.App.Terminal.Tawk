@@ -229,6 +229,11 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
         control_fail(s, session->conn, req->id, "bad_request", "\"origin\" is mcp or cli");
         return;
     }
+    /* The integration origin is only ever granted by its own token (ADR 0001). Until that check exists, nobody can claim it. */
+    if (origin && parsed == CONTROL_ORIGIN_INTEGRATION) {
+        control_fail(s, session->conn, req->id, "not_allowed", "The integration origin needs its token");
+        return;
+    }
     const char *client = control_codec_string(req->args, "client");
     session->origin = parsed;
     str_copy(session->client, sizeof(session->client), client && *client ? client : control_origin_name(parsed));
