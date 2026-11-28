@@ -73,6 +73,14 @@ ApprovalRisk automation_manager_risk(AutomationManager *mgr, const char *op, Wri
 /* How long a request of that risk waits for you before it is declined. */
 int64_t      automation_manager_answer_window_ms(AutomationManager *mgr, ApprovalRisk risk);
 
+/* The declared integration (ADR 0001). It is on only while the setting is on, and
+ * it can connect only with the token written for this run of tawk. */
+int               automation_manager_integration_enabled(AutomationManager *mgr);
+/* The label of the one account it may use; "" when none is set. */
+const char       *automation_manager_integration_account(AutomationManager *mgr);
+/* Whether `token` is the current integration token. False while the integration is off, for NULL and for "". */
+int               automation_manager_integration_token_ok(AutomationManager *mgr, const char *token);
+
 /* Keeps the admin token in step with the settings: a fresh one is written
  * when access becomes admin (and each time tawk starts), and it is removed
  * when access is anything else. Call it regularly. */

@@ -5,6 +5,7 @@
 #include "engines/chat_reference_resolver.h"
 #include "engines/confirmation_token.h"
 #include "engines/hourly_quota.h"
+#include "engines/integration_caps.h"
 #include "engines/rate_limiter.h"
 #include "engines/recipient_resolver.h"
 #include "utilities/log.h"
@@ -36,6 +37,9 @@ struct AutomationManager {
     AutomationCommand     commands[MAX_COMMANDS];
     int                   command_count;
     HourlyQuota           self_approvals;
+    char                  integration_token[ADMIN_TOKEN_SIZE];   /* "" while the integration is off */
+    IntegrationCaps       integration_caps;
+    int                   integration_swept;                      /* a token left by a crash was removed once at start */
     char                  admin_token[ADMIN_TOKEN_SIZE];   /* "" while access is not admin */
     char                  notices[MAX_NOTICES][256];
     int                   notice_count;
@@ -71,6 +75,7 @@ AutomationManager *automation_manager_create(const AutomationManagerDeps *deps) 
     m->admin_wanted = -1;                                   /* not said: the setting decides */
     rate_limiter_init(&m->writes);
     hourly_quota_init(&m->self_approvals);
+    integration_caps_init(&m->integration_caps);
     return m;
 }
 
@@ -79,9 +84,15 @@ static void drop_admin_token(AutomationManager *m) {
     memset(m->admin_token, 0, sizeof(m->admin_token));
 }
 
+static void drop_integration_token(AutomationManager *m) {
+    if (m->deps.integration_tokens) m->deps.integration_tokens->remove(m->deps.integration_tokens);
+    memset(m->integration_token, 0, sizeof(m->integration_token));
+}
+
 void automation_manager_destroy(AutomationManager *m) {
     if (!m) return;
     drop_admin_token(m);                                    /* the token is good for one run of tawk only */
+    drop_integration_token(m);                              /* and so is the integration's */
     free(m);
 }
 
@@ -200,7 +211,37 @@ AutomationVerdict automation_manager_check_write(AutomationManager *m, ControlOr
     return verdict;
 }
 
+int automation_manager_integration_enabled(AutomationManager *m) {
+    return m->deps.settings->integration_enabled && m->deps.settings->integration_account[0];
+}
+
+const char *automation_manager_integration_account(AutomationManager *m) { return m->deps.settings->integration_account; }
+
+int automation_manager_integration_token_ok(AutomationManager *m, const char *token) {
+    if (!automation_manager_integration_enabled(m) || !m->integration_token[0]) return 0;
+    return secure_compare(m->integration_token, token);
+}
+
+/* The integration's token follows its switch: a new one while it is on (and each time tawk starts), none while it is off. */
+static void tick_integration(AutomationManager *m) {
+    if (!automation_manager_integration_enabled(m) || !m->deps.integration_tokens) {
+        if (m->integration_token[0] || !m->integration_swept) drop_integration_token(m);
+        m->integration_swept = 1;
+        return;
+    }
+    m->integration_swept = 1;
+    if (m->integration_token[0]) return;
+    char a[33], b[33];
+    if (confirmation_token_generate(a, sizeof(a)) != 0 || confirmation_token_generate(b, sizeof(b)) != 0) return;
+    char token[ADMIN_TOKEN_SIZE];
+    snprintf(token, sizeof(token), "%s%s", a, b);
+    if (m->deps.integration_tokens->save(m->deps.integration_tokens, token) != 0) return;   /* tried again on the next tick */
+    str_copy(m->integration_token, sizeof(m->integration_token), token);
+    LOG_INFO("automation: the integration is on; a new integration token was written");
+}
+
 void automation_manager_tick(AutomationManager *m) {
+    tick_integration(m);
     int wanted = m->admin_wanted >= 0 ? m->admin_wanted : strcmp(m->deps.settings->automation_access, "admin") == 0;
     int admin = wanted && m->deps.admin_tokens != NULL;
     if (!admin) {

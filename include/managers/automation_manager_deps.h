@@ -12,6 +12,7 @@ typedef struct AutomationManagerDeps {
     const Settings *settings;
     IAdminTokenStore *admin_tokens;   /* may be NULL: then nothing answers its own requests */
     IChatAgentPrefs  *chat_rules;     /* may be NULL: then no chat has a rule of its own */
+    IAdminTokenStore *integration_tokens; /* the integration's own token file; may be NULL: then the integration cannot connect */
 } AutomationManagerDeps;
 
 #endif
