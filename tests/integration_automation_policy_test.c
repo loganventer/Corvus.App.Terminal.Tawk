@@ -40,10 +40,25 @@ int main(void) {
     CHECK(automation_policy_disclaimer(&s, CONTROL_ORIGIN_MCP, "send_message") != NULL, "though it still is for a model");
 
     str_copy(s.automation_access, sizeof(s.automation_access), "admin");
+    s.automation_confirm_cli = 0;
     CHECK(automation_policy_write(&s, I, WRITE_KIND_SEND) == AUTOMATION_VERDICT_ASK && automation_policy_write(&s, I, WRITE_KIND_MANAGE) == AUTOMATION_VERDICT_ASK &&
-          automation_policy_write(&s, I, WRITE_KIND_DESTRUCTIVE) == AUTOMATION_VERDICT_ASK, "the shell rule never lets the integration through: it asks, whatever the access");
+          automation_policy_write(&s, I, WRITE_KIND_DESTRUCTIVE) == AUTOMATION_VERDICT_ASK, "the shell's allow never reaches the integration: it asks for every kind, whatever the access");
+    CHECK(automation_policy_write(&s, CONTROL_ORIGIN_CLI, WRITE_KIND_SEND) == AUTOMATION_VERDICT_ALLOW, "while your own shell is still let through");
+    const WriteKind KINDS[] = { WRITE_KIND_SEND, WRITE_KIND_MANAGE, WRITE_KIND_DESTRUCTIVE };
+    const char *const LEVELS[] = { "read", "send", "manage", "admin" };
+    int same = 1;
+    for (int l = 0; l < 4; l++) {
+        str_copy(s.automation_access, sizeof(s.automation_access), LEVELS[l]);
+        for (int c = 0; c < 2; c++) {
+            s.automation_confirm_cli = c;
+            for (int k = 0; k < 3; k++) {
+                if (automation_policy_write(&s, I, KINDS[k]) != automation_policy_write(&s, CONTROL_ORIGIN_MCP, KINDS[k])) same = 0;
+            }
+        }
+    }
+    CHECK(same, "for every access level, every kind and both confirm_cli settings the integration gets exactly the verdict a model gets");
     str_copy(s.automation_access, sizeof(s.automation_access), "read");
-    CHECK(automation_policy_write(&s, I, WRITE_KIND_SEND) == AUTOMATION_VERDICT_ASK, "also with read access");
+    CHECK(automation_policy_write(&s, I, WRITE_KIND_SEND) == AUTOMATION_VERDICT_REFUSE, "so with read access a send is refused, as for a model");
 
     AutomationManagerDeps deps = { NULL, &s, NULL, NULL, NULL };
     AutomationManager *m = automation_manager_create(&deps);

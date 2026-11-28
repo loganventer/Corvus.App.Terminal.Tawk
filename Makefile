@@ -351,7 +351,8 @@ INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
                      $(BUILD)/tests/identity_debouncer_test \
                      $(BUILD)/tests/secure_compare_test \
                      $(BUILD)/tests/integration_token_test \
-                     $(BUILD)/tests/integration_manager_test
+                     $(BUILD)/tests/integration_manager_test \
+                     $(BUILD)/tests/integration_never_cli_test
 
 TESTS += $(INTEGRATION_TESTS)
 

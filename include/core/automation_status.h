@@ -10,6 +10,7 @@ typedef struct AutomationStatus {
     int  listening;
     int  mcp_sessions;       /* connected clients acting for a model */
     int  cli_sessions;
+    int  integration_sessions; /* connected clients of the declared integration */
     int  waiting;            /* requests waiting for your answer */
     char socket_path[512];
     char error[160];         /* why it is not listening, when it should be */

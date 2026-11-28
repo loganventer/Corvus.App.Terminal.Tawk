@@ -18,3 +18,12 @@ const char *control_origin_name(ControlOrigin origin) {
     }
     return "mcp";
 }
+
+const char *control_origin_phrase(ControlOrigin origin) {
+    switch (origin) {
+    case CONTROL_ORIGIN_CLI: return "your shell";
+    case CONTROL_ORIGIN_INTEGRATION: return "the studio integration";
+    case CONTROL_ORIGIN_MCP: break;
+    }
+    return "acting for a model";
+}

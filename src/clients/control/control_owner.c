@@ -122,6 +122,7 @@ void control_owner_tick(ControlServer *s, int64_t now) {
     if (wait < 0) return;
     for (int i = 0; i < s->pending_count; i++) {
         ControlPending *p = &s->pending[i];
+        if (p->origin == CONTROL_ORIGIN_INTEGRATION) { p->carded = 1; continue; }   /* the integration's requests are answered in tawk only */
         if (p->carded || !remote_approval_policy_due(p->asked_ms, now, wait)) continue;
         if (send_card(s, p, 0, now) == 0) p->carded = 1;
     }

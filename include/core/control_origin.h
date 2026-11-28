@@ -15,5 +15,7 @@ typedef enum ControlOrigin {
 /* "mcp", "cli" or "integration"; returns -1 for anything else. */
 int         control_origin_parse(const char *name, ControlOrigin *out);
 const char *control_origin_name(ControlOrigin origin);
+/* What to call it where you read it: "acting for a model", "your shell" or "the studio integration". */
+const char *control_origin_phrase(ControlOrigin origin);
 
 #endif

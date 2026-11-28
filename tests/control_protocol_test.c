@@ -1997,7 +1997,8 @@ static void test_integration_hello(void) {
     CHECK(r && result(r), "a cli hello with the token is greeted");
     cJSON_Delete(r);
     tick();
-    CHECK(automation_manager_status(automation)->cli_sessions >= 1, "and is counted as a shell command, still cli");
+    CHECK(automation_manager_status(automation)->cli_sessions >= 1 && automation_manager_status(automation)->integration_sessions == 1,
+          "and is counted as a shell command, still cli, while the integration is counted on its own");
     CHECK(!automation_manager_integration_token_ok(automation, "") , "an empty token is never ok");
 
     /* switched off, the token stops working at once */

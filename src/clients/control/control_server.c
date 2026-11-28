@@ -427,8 +427,11 @@ static void report_status(ControlServer *s) {
     for (int i = 0; i < s->session_count; i++) {
         const ControlSession *c = &s->sessions[i];
         if (!c->greeted) continue;
-        if (c->origin == CONTROL_ORIGIN_MCP) st.mcp_sessions++;
-        else st.cli_sessions++;
+        switch (c->origin) {
+            case CONTROL_ORIGIN_MCP:         st.mcp_sessions++; break;
+            case CONTROL_ORIGIN_CLI:         st.cli_sessions++; break;
+            case CONTROL_ORIGIN_INTEGRATION: st.integration_sessions++; break;
+        }
         if (st.session_count >= AUTOMATION_STATUS_SESSIONS) continue;
         AutomationSession *out = &st.sessions[st.session_count++];
         out->conn = c->conn;

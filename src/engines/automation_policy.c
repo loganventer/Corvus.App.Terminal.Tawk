@@ -54,11 +54,10 @@ static int access_level(const char *access) {
 }
 
 AutomationVerdict automation_policy_write(const Settings *s, ControlOrigin origin, WriteKind kind) {
-    /* The integration is judged by integration_policy_decide, never by the shell rules: asking is the fail-closed answer here. */
-    if (origin == CONTROL_ORIGIN_INTEGRATION) return AUTOMATION_VERDICT_ASK;
     int needed = kind == WRITE_KIND_SEND ? 1 : 2;
     if (access_level(s->automation_access) < needed) return AUTOMATION_VERDICT_REFUSE;
-    if (origin == CONTROL_ORIGIN_MCP || kind == WRITE_KIND_DESTRUCTIVE) return AUTOMATION_VERDICT_ASK;
+    /* The integration is judged like a model here, never like your shell; integration_policy_decide then says which of its sends need no asking. */
+    if (origin != CONTROL_ORIGIN_CLI || kind == WRITE_KIND_DESTRUCTIVE) return AUTOMATION_VERDICT_ASK;
     return s->automation_confirm_cli ? AUTOMATION_VERDICT_ASK : AUTOMATION_VERDICT_ALLOW;
 }
 
