@@ -37,6 +37,7 @@ static int among(const ReplyAccountCandidate *candidates, int count, AccountId i
 
 int control_follow_sender(ControlServer *s, const ControlSession *session, const ControlRequest *req) {
     if (!s->deps.directory || !s->deps.roster) return 0;
+    if (s->view == CONTROL_VIEW_INTEGRATION) return 0;     /* the integration has the one account: nothing to choose between */
     const cJSON *named = req->args ? cJSON_GetObjectItemCaseSensitive(req->args, "account") : NULL;
     const char *ref = control_codec_string(req->args, "chat");
     if ((named && !cJSON_IsNull(named)) || !ref || !*ref) return 0;

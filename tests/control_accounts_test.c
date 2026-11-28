@@ -727,6 +727,83 @@ static void test_integration_scope(AccountId work, AccountId closed) {
     account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
 }
 
+/* Unattended sends: text and links to a number that has written go out with no approval; everything else asks. */
+static void test_integration_send(AccountId closed) {
+    (void)closed;
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    add_chat(w, "27820000077@s.whatsapp.net", "Quiet");       /* a chat nobody has written in */
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"u1\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"Thanks, we will reply tomorrow\"}}");
+    cJSON *r = reply("u1");
+    CHECK(ok(r) && w->texts == before + 1, "a text to a number that has written is sent at once");
+    CHECK(approval_queue_count(queue) == 0, "with no approval request");
+    cJSON_Delete(r);
+    AutomationEntry *rows = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 1, &rows, &n);
+    CHECK(n == 1 && rows[0].origin == CONTROL_ORIGIN_INTEGRATION && rows[0].outcome == AUTOMATION_OUTCOME_DONE && !strcmp(rows[0].op, "send_message"), "and logged done, origin integration");
+    free(rows);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u2\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"Your preview: https://example.com/p/1\"}}");
+    r = reply("u2");
+    CHECK(ok(r) && w->texts == before + 2 && approval_queue_count(queue) == 0, "a link goes out unattended too");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u3\",\"op\":\"send_message\",\"args\":{\"chat\":\"Quiet\",\"text\":\"hello?\"}}");
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a chat that never wrote to the account waits for you");
+    answer_first(0);
+    r = reply("u3");
+    CHECK(r && !ok(r) && w->texts == before + 2, "and is not sent when you decline");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u4\",\"op\":\"send_message\",\"args\":{\"chat\":\"27829999999\",\"text\":\"hi\"}}");
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a number with no chat at all waits for you");
+    answer_first(0);
+    clear_outbox();
+
+    char big[5200];
+    memset(big, 'a', sizeof(big));
+    big[5000] = '\0';
+    char line[5600];
+    snprintf(line, sizeof(line), "{\"id\":\"u5\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"%s\"}}", big);
+    say(studio, line);
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a 5000-byte text waits for you");
+    answer_first(0);
+    clear_outbox();
+
+    /* the caps: a limit of two a minute */
+    Settings s = *settings_manager_current(settings_mgr);
+    s.integration_per_minute = 2;
+    settings_manager_apply(settings_mgr, &s);
+    int sent_before_cap = w->texts;
+    int went = 0;
+    cJSON *last = NULL;
+    for (int k = 0; k < 4; k++) {
+        char id[8];
+        snprintf(id, sizeof(id), "c%d", k);
+        snprintf(line, sizeof(line), "{\"id\":\"%s\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"again\"}}", id);
+        say(studio, line);
+        cJSON_Delete(last);
+        last = reply(id);
+        if (ok(last)) went++;
+    }
+    CHECK(went == 2 && w->texts == sent_before_cap + 2, "with two a minute allowed, only two more go out");
+    CHECK(last && !ok(last) && !strcmp(error_code(last), "rate_limited") && cJSON_GetObjectItemCaseSensitive(
+          cJSON_GetObjectItemCaseSensitive(last, "error"), "retry_after") != NULL, "the next is rate_limited with a retry_after");
+    cJSON_Delete(last);
+    clear_outbox();
+    s.integration_per_minute = 10;
+    settings_manager_apply(settings_mgr, &s);
+
+    set_integration(0, "");
+}
+
 static void test_no_account_open(void) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(roster, all, ACCOUNT_MAX);
@@ -811,6 +888,7 @@ int main(void) {
     test_events_say_whose(work, closed);
     test_transcripts_are_per_account(work);
     test_integration_scope(work, closed);
+    test_integration_send(closed);
     test_no_account_open();
 
     control_server_destroy(server);
