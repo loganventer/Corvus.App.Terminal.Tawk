@@ -33,7 +33,7 @@ One named integration, `corvus-studio`, may send text and links without per-mess
 3. **Token handling.** The token is compared in constant time. A personal agent connection can never claim origin `integration`, whatever it sends in `hello`.
 4. **Visibility.** An integration session sees only the designated account. Every other account answers `not_found`, for reads and for writes, so the session cannot tell that the account exists.
 5. **Operations.** An allowlist names the operations an integration session may call. Anything not on it is refused.
-6. **Content.** Text and links go out unattended. Files, voice notes, photos and any other attachment always ask the owner in the Agentic tab, as before.
+6. **Content.** Text and links go out unattended. Files, voice notes, photos and any other attachment are never sent unattended. Ambiguity in the plan (the operation allowlist leaves out send_file, while a later step has files wait for approval) was settled the fail-closed way: an integration session cannot send a file at all, and its send_file answers not_allowed. The policy engine still answers ask for a file, and send_file only needs adding to the allowlist if the owner decides files should wait for approval instead.
 7. **First contact.** The first message to a number that has never written to the account always asks. A number counts as known once the account has received at least one message from it.
 8. **Caps.** Ten sends a minute, 120 an hour and 800 a day for the integration as a whole, counted in sliding windows. The counts are rebuilt from the automation log, so a restart does not reset them. A send over a cap is refused, not queued, and the refusal is logged.
 9. **Idempotency.** A send may carry a `client_ref`. A second send with the same `client_ref` returns the first result and sends nothing.
@@ -43,6 +43,12 @@ One named integration, `corvus-studio`, may send text and links without per-mess
 13. **Backend.** The integration is allowed only on the whatsmeow backend. On any other backend turning it on is refused. The Baileys sidecar is not supported, because the security events come from whatsmeow only.
 14. **Unattended start.** The integration needs a running tawk with the database unlocked. After a restart the owner attaches the tmux session and types the passphrase. Nothing is stored unencrypted to avoid that. A watchdog restarts a crashed tawk into the same tmux session, which then waits at the lock screen.
 15. **Fail closed.** Where a rule is unclear, the stricter reading applies: an unknown origin, a missing setting, an unreadable log, an unparsable cap or a clock that runs backwards all lead to a refusal or an ask, never to an unattended send.
+
+### Wire format
+
+- **hello.** `{"id":..,"op":"hello","args":{"protocol":1,"origin":"integration","client":"corvus-studio","token":"<contents of integration.token>"}}`. The token file is `integration.token` in the folder of `control.sock`, mode 0600, rewritten each time tawk starts with the integration on and each time it is switched on, and removed when it is switched off or tawk quits. A wrong or missing token, or any other client name, answers `bad_token`; the integration being off answers `not_allowed` ("integration is off").
+- **Refusals.** An operation off the allowlist answers `not_allowed`. Another account answers `not_found`. A send over a cap answers `rate_limited` with `retry_after` (seconds) and `scope` ("minute", "hour" or "day"). A send that waits is announced by the usual `approval` event; declining answers `declined`, no answer in time `timed_out`.
+- **Events.** Messages and the events on the allowlist feed arrive in the usual shapes, marked with the account. A change of a contact's security code, or a new device on a contact's account, arrives as `{"evt":"security_change","chat":{"jid":".."},"kind":"..","at":<epoch seconds>}`.
 
 <a id="Consequences"></a>
 
