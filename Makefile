@@ -339,7 +339,8 @@ TESTS := $(BUILD)/tests/pty_idle_action_test $(BUILD)/tests/ncurses_mouse_queue_
 # The integration account tests all link the same way as the ones above.
 INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
                      $(BUILD)/tests/integration_settings_test \
-                     $(BUILD)/tests/integration_settings_guard_test
+                     $(BUILD)/tests/integration_settings_guard_test \
+                     $(BUILD)/tests/integration_log_roundtrip_test
 
 TESTS += $(INTEGRATION_TESTS)
 
