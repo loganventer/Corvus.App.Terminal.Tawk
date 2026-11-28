@@ -124,7 +124,8 @@ int automation_policy_setting_changeable(const SettingField *f) {
         "private_touch_id",                                                           /* nor change how a private chat opens */
         NULL
     };
-    if (!f || f->category == SETTING_CATEGORY_AUTOMATION || f->category == SETTING_CATEGORY_ADVANCED) return 0;
+    if (!f || f->category == SETTING_CATEGORY_AUTOMATION || f->category == SETTING_CATEGORY_INTEGRATION ||
+        f->category == SETTING_CATEGORY_ADVANCED) return 0;
     for (int i = 0; FIXED[i]; i++) if (strcmp(f->key, FIXED[i]) == 0) return 0;
     return 1;
 }

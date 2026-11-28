@@ -122,6 +122,12 @@ static const SettingField FIELDS[] = {
     I(SETTING_CATEGORY_AUTOMATION, "owner_card_wait", "Owner's chat: wait before asking (seconds)", "How long a request waits in tawk before it is put to you on WhatsApp; 0 asks there at once", owner_card_wait, 0, 600, 5, 0),
     S(SETTING_CATEGORY_AUTOMATION, "default_agent", "Default agent", "The agent tawk turns to by itself, which writes TL;DR summaries: chosen in the Agents list (d) or by answering tawk's question on WhatsApp; empty uses the only one connected, or asks", default_agent, 0),
 
+    B(SETTING_CATEGORY_INTEGRATION, "integration_enabled", "Studio integration", "The kill switch for the integration account: off, the integration cannot connect and nothing it sends goes out", integration_enabled),
+    S(SETTING_CATEGORY_INTEGRATION, "integration_account", "Integration account", "The label of the one account the integration may use; it sees no other account", integration_account, 0),
+    I(SETTING_CATEGORY_INTEGRATION, "integration_per_minute", "Integration sends per minute", "Unattended sends allowed in a minute; more are refused", integration_per_minute, 1, 60, 1, 0),
+    I(SETTING_CATEGORY_INTEGRATION, "integration_per_hour", "Integration sends per hour", "Unattended sends allowed in an hour; more are refused", integration_per_hour, 1, 240, 5, 0),
+    I(SETTING_CATEGORY_INTEGRATION, "integration_per_day", "Integration sends per day", "Unattended sends allowed in a day; more are refused", integration_per_day, 1, 5000, 50, 0),
+
     { SETTING_CATEGORY_ADVANCED, "backend", "WhatsApp backend", "whatsmeow runs in-process; baileys runs a Node.js sidecar",
       SETTING_KIND_CHOICE, offsetof(Settings, backend), sizeof(((Settings *)0)->backend), 0, 0, 0, "whatsmeow|baileys", 1 },
     S(SETTING_CATEGORY_ADVANCED, "data_dir", "Data folder", "Chat database and WhatsApp login", data_dir, 1),

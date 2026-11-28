@@ -79,6 +79,11 @@ void settings_set_defaults(Settings *s) {
 
     str_copy(s->automation_access, sizeof(s->automation_access), "read");
     s->automation_rate = 5;
+    s->integration_enabled = 0;
+    s->integration_account[0] = '\0';
+    s->integration_per_minute = 10;
+    s->integration_per_hour = 120;
+    s->integration_per_day = 800;
     s->automation_self_per_hour = 20;
     s->automation_mask_codes = 1;
     str_copy(s->system_notifications, sizeof(s->system_notifications), "off");
