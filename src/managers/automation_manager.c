@@ -109,7 +109,7 @@ int automation_manager_set_chat_rule(AutomationManager *m, const char *jid, Chat
 }
 
 int automation_manager_masks(AutomationManager *m, ControlOrigin origin) {
-    return origin == CONTROL_ORIGIN_MCP && m->deps.settings->automation_mask_codes;
+    return (origin == CONTROL_ORIGIN_MCP || origin == CONTROL_ORIGIN_INTEGRATION) && m->deps.settings->automation_mask_codes;
 }
 
 int automation_manager_chat_allowed(AutomationManager *m, const Chat *chat) {

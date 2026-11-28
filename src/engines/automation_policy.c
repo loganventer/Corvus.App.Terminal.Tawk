@@ -54,6 +54,8 @@ static int access_level(const char *access) {
 }
 
 AutomationVerdict automation_policy_write(const Settings *s, ControlOrigin origin, WriteKind kind) {
+    /* The integration is judged by integration_policy_decide, never by the shell rules: asking is the fail-closed answer here. */
+    if (origin == CONTROL_ORIGIN_INTEGRATION) return AUTOMATION_VERDICT_ASK;
     int needed = kind == WRITE_KIND_SEND ? 1 : 2;
     if (access_level(s->automation_access) < needed) return AUTOMATION_VERDICT_REFUSE;
     if (origin == CONTROL_ORIGIN_MCP || kind == WRITE_KIND_DESTRUCTIVE) return AUTOMATION_VERDICT_ASK;
@@ -85,11 +87,27 @@ SelfApprovalVerdict automation_policy_self_approval(const Settings *s, const cha
 }
 
 int automation_policy_pushes(const Settings *s, ControlOrigin origin, int from_me) {
-    if (origin != CONTROL_ORIGIN_MCP) return 1;
-    return from_me ? s->automation_push_sent : s->automation_push_received;
+    switch (origin) {
+        case CONTROL_ORIGIN_INTEGRATION: return !from_me;     /* what others write to the account, never its own sends */
+        case CONTROL_ORIGIN_MCP:         return from_me ? s->automation_push_sent : s->automation_push_received;
+        case CONTROL_ORIGIN_CLI:         return 1;
+    }
+    return 0;
+}
+
+static int integration_pushes_event(LiveKind kind) {
+    switch (kind) {
+        case LIVE_KIND_READ:
+        case LIVE_KIND_EDIT:
+        case LIVE_KIND_DELETE:
+        case LIVE_KIND_MEDIA_READY:
+        case LIVE_KIND_SECURITY_CHANGE: return 1;
+        default:                        return 0;             /* presence, reactions, played, scheduled: not for the integration */
+    }
 }
 
 int automation_policy_pushes_event(const Settings *s, ControlOrigin origin, LiveKind kind) {
+    if (origin == CONTROL_ORIGIN_INTEGRATION) return integration_pushes_event(kind);
     if (origin != CONTROL_ORIGIN_MCP) return 0;
     switch (kind) {
         case LIVE_KIND_READ:           return s->automation_push_read;
@@ -105,10 +123,12 @@ int automation_policy_pushes_event(const Settings *s, ControlOrigin origin, Live
 }
 
 int automation_policy_presence_lookup(const Settings *s, ControlOrigin origin) {
+    if (origin == CONTROL_ORIGIN_INTEGRATION) return 0;
     return origin != CONTROL_ORIGIN_MCP || s->automation_presence_lookup;
 }
 
 const char *automation_policy_disclaimer(const Settings *s, ControlOrigin origin, const char *op) {
+    /* The integration adds no line of its own: the studio applies its own rules about what it says. */
     if (origin != CONTROL_ORIGIN_MCP || !s->automation_disclaimer || !op) return NULL;
     if (strcmp(op, "send_message") != 0 && strcmp(op, "schedule_message") != 0 && strcmp(op, "reply_status") != 0 &&
         strcmp(op, "send_file") != 0) return NULL;
