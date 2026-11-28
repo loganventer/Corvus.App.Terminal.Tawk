@@ -39,6 +39,7 @@ struct AutomationManager {
     HourlyQuota           self_approvals;
     char                  integration_token[ADMIN_TOKEN_SIZE];   /* "" while the integration is off */
     IntegrationCaps       integration_caps;
+    int                   integration_seeded;                     /* the caps were counted from the log since it was switched on */
     int                   integration_swept;                      /* a token left by a crash was removed once at start */
     char                  admin_token[ADMIN_TOKEN_SIZE];   /* "" while access is not admin */
     char                  notices[MAX_NOTICES][256];
@@ -239,7 +240,25 @@ void automation_manager_integration_seed(AutomationManager *m, int64_t at_ms, in
 }
 
 /* The integration's token follows its switch: a new one while it is on (and each time tawk starts), none while it is off. */
+#define INTEGRATION_SEED_MAX 6000
+
+/* A restart must not reset the caps: the sends of the last day are counted again from the log. */
+static void seed_integration_caps(AutomationManager *m) {
+    integration_caps_init(&m->integration_caps);
+    m->integration_seeded = 1;
+    if (!m->deps.log || !m->deps.log->times_since) return;
+    int64_t *times = malloc(sizeof(*times) * INTEGRATION_SEED_MAX);
+    if (!times) return;
+    int64_t now_s = (int64_t)time(NULL);
+    int n = m->deps.log->times_since(m->deps.log, CONTROL_ORIGIN_INTEGRATION, "corvus-studio", "send_message", AUTOMATION_OUTCOME_DONE,
+                                     now_s - 86400, times, INTEGRATION_SEED_MAX);
+    for (int i = 0; i < n; i++) automation_manager_integration_seed(m, times[i] * 1000, now_s * 1000);
+    free(times);
+}
+
 static void tick_integration(AutomationManager *m) {
+    if (!automation_manager_integration_enabled(m)) m->integration_seeded = 0;
+    else if (!m->integration_seeded) seed_integration_caps(m);
     if (!automation_manager_integration_enabled(m) || !m->deps.integration_tokens) {
         if (m->integration_token[0] || !m->integration_swept) drop_integration_token(m);
         m->integration_swept = 1;

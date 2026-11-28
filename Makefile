@@ -353,7 +353,8 @@ INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
                      $(BUILD)/tests/integration_token_test \
                      $(BUILD)/tests/integration_manager_test \
                      $(BUILD)/tests/integration_never_cli_test \
-                     $(BUILD)/tests/message_received_count_test
+                     $(BUILD)/tests/message_received_count_test \
+                     $(BUILD)/tests/integration_caps_seed_test
 
 TESTS += $(INTEGRATION_TESTS)
 
