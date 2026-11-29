@@ -144,6 +144,8 @@ int  control_writes_retext(ControlServer *server, int approval_id, const char *t
 ControlPending *control_writes_pending(ControlServer *server, int approval_id);
 void control_writes_tick(ControlServer *server, int64_t now_ms);
 void control_writes_forget(ControlServer *server, int conn);
+/* Declines every waiting request of this origin (outcome declined, the client told), and withdraws its cards. */
+void control_writes_decline_origin(ControlServer *server, ControlOrigin origin);
 
 /* ---- operations, one group per file ---- */
 /* control_ops_read.c */

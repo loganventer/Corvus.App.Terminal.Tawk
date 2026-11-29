@@ -472,12 +472,26 @@ static void obey(ControlServer *s) {
     }
 }
 
+/* The kill switch: while the integration is off, its waiting requests are declined and its sessions are cut at once. */
+static void cut_integration(ControlServer *s) {
+    if (automation_manager_integration_enabled(s->deps.automation)) return;
+    control_writes_decline_origin(s, CONTROL_ORIGIN_INTEGRATION);
+    for (int i = s->session_count - 1; i >= 0; i--) {
+        if (s->sessions[i].origin != CONTROL_ORIGIN_INTEGRATION) continue;
+        int conn = s->sessions[i].conn;
+        control_reply(s, conn, control_codec_event("bye", NULL));
+        s->deps.transport->close_conn(s->deps.transport, conn);
+        closed(s, conn);
+    }
+}
+
 int control_server_tick(ControlServer *s) {
     int64_t now = clock_now_ms();
     char frame_context[64];
     log_context_get(frame_context, sizeof(frame_context));  /* serving an account marks the log with it; put back at the end */
     s->changed = 0;
     follow_setting(s, now);
+    cut_integration(s);
     automation_manager_admin_wanted(s->deps.automation, control_any_admin(s));
     if (s->listening) automation_manager_tick(s->deps.automation);   /* the admin token follows the access levels */
     obey(s);

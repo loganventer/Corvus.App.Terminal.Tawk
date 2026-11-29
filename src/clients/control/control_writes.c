@@ -40,7 +40,10 @@ static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome 
     /* It may have waited while other requests were served: back to the account it was asked of. */
     const ControlView saved_view = s->view;
     s->view = control_view_of(p->origin);
-    if (p->account != ACCOUNT_ID_NONE && control_serve_account(s, p->account) != 0) {
+    if (p->origin == CONTROL_ORIGIN_INTEGRATION && !automation_manager_integration_enabled(s->deps.automation)) {
+        failure.code = "not_allowed";                      /* switched off while it waited: nothing goes out, nothing is retried */
+        str_copy(failure.why, sizeof(failure.why), "integration is off");
+    } else if (p->account != ACCOUNT_ID_NONE && control_serve_account(s, p->account) != 0) {
         failure.code = "not_allowed";
         str_copy(failure.why, sizeof(failure.why), "That account is no longer open to agents");
     } else if (p->needs_connection && !control_connected(s)) {
@@ -460,6 +463,20 @@ void control_writes_tick(ControlServer *s, int64_t now_ms) {
     }
     for (int i = s->confirmation_count - 1; i >= 0; i--) {
         if (now_ms > s->confirmations[i].expires_ms) drop_confirmation(s, i, 1);
+    }
+}
+
+void control_writes_decline_origin(ControlServer *s, ControlOrigin origin) {
+    for (int i = s->pending_count - 1; i >= 0; i--) {
+        ControlPending *p = &s->pending[i];
+        if (p->origin != origin) continue;
+        if (s->deps.approvals) s->deps.approvals->withdraw(s->deps.approvals, p->approval_id);
+        record(s, p, AUTOMATION_OUTCOME_DECLINED);
+        control_fail(s, p->conn, p->request_id, "declined", "The integration was switched off");
+        remove_pending(s, i);
+    }
+    for (int i = s->confirmation_count - 1; i >= 0; i--) {
+        if (s->confirmations[i].pending.origin == origin) drop_confirmation(s, i, 1);
     }
 }
 

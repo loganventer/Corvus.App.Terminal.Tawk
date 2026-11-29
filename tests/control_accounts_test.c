@@ -879,6 +879,36 @@ static void test_integration_client_ref(AccountId closed) {
     set_integration(0, "");
 }
 
+/* The kill switch: turning the integration off drops its session, declines what it had waiting and removes its token. */
+static void test_integration_killswitch(void) {
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    add_chat(w, "27820000088@s.whatsapp.net", "Silent");
+    tick();      /* nobody has written here: a send waits for you */
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"k1\",\"op\":\"send_message\",\"args\":{\"chat\":\"27820000088@s.whatsapp.net\",\"text\":\"hello?\"}}");
+    CHECK(approval_queue_count(queue) == 1 && automation_manager_status(automation)->integration_sessions == 1, "a send waits for you and the integration is connected");
+    CHECK(strlen(integration_token) >= 64, "and its token exists");
+    clear_outbox();
+    set_integration(0, "");
+    cJSON *r = reply("k1");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "declined"), "switching it off declines the waiting request");
+    cJSON_Delete(r);
+    CHECK(approval_queue_count(queue) == 0 && w->texts == before, "its card is withdrawn and nothing was sent");
+    CHECK(automation_manager_status(automation)->integration_sessions == 0, "the session is dropped at once");
+    CHECK(integration_token[0] == '\0', "and the token is gone");
+    AutomationEntry *rows = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 3, &rows, &n);
+    int declined = 0;
+    for (int i = 0; i < n; i++) if (rows[i].origin == CONTROL_ORIGIN_INTEGRATION && rows[i].outcome == AUTOMATION_OUTCOME_DECLINED) declined++;
+    free(rows);
+    CHECK(declined == 1, "the declined request is logged");
+    clear_outbox();
+}
+
 /* One send from the integration: "ok", or the scope of the cap that refused it ("minute", "hour", "day"), or the error code. */
 static const char *integration_send(int conn, const char *id, char *out, size_t size) {
     char line[300];
@@ -1041,6 +1071,7 @@ int main(void) {
     test_integration_scope(work, closed);
     test_integration_send(closed);
     test_integration_client_ref(closed);
+    test_integration_killswitch();
     test_integration_caps();
     test_no_account_open();
 
