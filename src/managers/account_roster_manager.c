@@ -93,8 +93,17 @@ int account_roster_manager_add(AccountRosterManager *mgr, const char *label, int
     return 0;
 }
 
+/* The studio account is bound by its label, so changing that label would let a personal agent reach it. */
+static int is_bound(AccountRosterManager *m, AccountId id) {
+    const char *bound = m->deps.bound_label;
+    if (!bound || !bound[0]) return 0;
+    Account account;
+    return m->deps.accounts->get(m->deps.accounts, id, &account) == 0 && account_label_same(account.label, bound);
+}
+
 int account_roster_manager_rename(AccountRosterManager *mgr, AccountId id, const char *label) {
     mgr->error[0] = '\0';
+    if (is_bound(mgr, id)) return refuse(mgr, "This account is the studio integration's. Switch the integration off and clear its account first.");
     char tidy[ACCOUNT_LABEL_SIZE];
     tidy_label(label, tidy, sizeof(tidy));
     if (check_label(mgr, tidy, id) != 0) return -1;
@@ -114,6 +123,7 @@ int account_roster_manager_set_agent_access(AccountRosterManager *mgr, AccountId
 
 int account_roster_manager_remove(AccountRosterManager *mgr, AccountId id) {
     mgr->error[0] = '\0';
+    if (is_bound(mgr, id)) return refuse(mgr, "This account is the studio integration's. Switch the integration off and clear its account first.");
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(mgr, all, ACCOUNT_MAX);
     const Account *gone = NULL, *heir = NULL;

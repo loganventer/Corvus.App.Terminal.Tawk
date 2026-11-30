@@ -730,6 +730,36 @@ static void test_integration_scope(AccountId work, AccountId closed) {
     account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
 }
 
+/* The bound account is found by its label as the owner typed it: any case and stray spaces, never a prefix, never an empty label. */
+static int personal_sees_accounts(void) {
+    int personal = open_client();
+    cJSON *h = reply("h");
+    int n = ok(h) ? cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(result(h), "accounts")) : -1;
+    cJSON_Delete(h);
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_CLOSED, personal, NULL };
+    tick();
+    clear_outbox();
+    return n;
+}
+
+static void test_integration_binding(AccountId closed) {
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_ADMIN);
+    set_integration(1, "PRIVATE");
+    CHECK(personal_sees_accounts() == 2, "a setting in another case still binds the account, so a personal agent does not see it");
+    set_integration(1, "  private ");
+    CHECK(personal_sees_accounts() == 2, "and so do spaces around it");
+    CHECK(account_roster_manager_rename(roster, closed, "other") != 0, "the bound account cannot be renamed, so its label cannot drift out of the setting");
+    CHECK(personal_sees_accounts() == 2, "and it stays out of a personal agent's sight");
+    set_integration(1, "priv");
+    CHECK(personal_sees_accounts() == 3, "a prefix of the label binds nothing");
+    set_integration(1, "private2");
+    CHECK(personal_sees_accounts() == 3, "nor does a longer label");
+    set_integration(1, "");
+    CHECK(personal_sees_accounts() == 3 && !automation_manager_integration_enabled(automation), "an empty label binds nothing and the integration stays off");
+    set_integration(0, "");
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
+}
+
 /* Unattended sends: text and links to a number that has written go out with no approval; everything else asks. */
 static void test_integration_send(AccountId closed) {
     set_integration(1, "private");
@@ -1025,7 +1055,7 @@ int main(void) {
     IAccountStore *account_store = sqlite_account_store_create(db);
     IChatPrefsStore *prefs = sqlite_chat_prefs_store_create(db);
     shared_prefs = prefs;
-    AccountRosterManagerDeps roster_deps = { account_store, prefs };
+    AccountRosterManagerDeps roster_deps = { account_store, prefs, settings_manager_current(settings_mgr)->integration_account };
     roster = account_roster_manager_create(&roster_deps);
     AccountId work = ACCOUNT_ID_NONE, closed = ACCOUNT_ID_NONE;
     account_roster_manager_add(roster, "work", 1, &work);
@@ -1069,6 +1099,7 @@ int main(void) {
     test_events_say_whose(work, closed);
     test_transcripts_are_per_account(work);
     test_integration_scope(work, closed);
+    test_integration_binding(closed);
     test_integration_send(closed);
     test_integration_client_ref(closed);
     test_integration_killswitch();

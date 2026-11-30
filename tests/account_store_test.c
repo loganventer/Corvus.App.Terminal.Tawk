@@ -125,6 +125,21 @@ static void test_roster(sqlite3 *db) {
     CHECK(account_roster_manager_rename(roster, work, "AI number") == 0 && account_roster_manager_get(roster, work, &second) == 0 &&
           strcmp(second.label, "AI number") == 0, "an account is renamed");
 
+    {   /* the studio account is bound by its label: while it is, it cannot be renamed or removed */
+        char bound[32] = "";
+        AccountRosterManagerDeps bound_deps = { accounts, prefs, bound };
+        AccountRosterManager *guarded = account_roster_manager_create(&bound_deps);
+        CHECK(account_roster_manager_rename(guarded, work, "Renamed") == 0 && account_roster_manager_rename(guarded, work, "AI number") == 0,
+              "with no studio account set, any account is renamed");
+        snprintf(bound, sizeof(bound), "ai number");
+        CHECK(account_roster_manager_rename(guarded, work, "Elsewhere") != 0 && account_roster_manager_error(guarded)[0],
+              "the bound account is not renamed, whatever the case of the setting");
+        CHECK(account_roster_manager_remove(guarded, work) != 0, "nor removed");
+        snprintf(bound, sizeof(bound), "ai");
+        CHECK(account_roster_manager_rename(guarded, work, "Elsewhere") == 0 && account_roster_manager_rename(guarded, work, "AI number") == 0,
+              "a prefix of the label binds nothing");
+        account_roster_manager_destroy(guarded);
+    }
     CHECK(account_roster_manager_set_agent_access(roster, work, ACCOUNT_AGENT_SEND) == 0 &&
           account_roster_manager_get(roster, work, &second) == 0 && second.agent_access == ACCOUNT_AGENT_SEND,
           "agent access is set for one account");

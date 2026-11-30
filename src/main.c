@@ -532,7 +532,7 @@ int main(int argc, char **argv) {
         return migrate_rc;
     }
     IChatPrefsStore *chat_prefs = sqlite_chat_prefs_store_create(db);
-    AccountRosterManagerDeps roster_deps = { account_store, chat_prefs };
+    AccountRosterManagerDeps roster_deps = { account_store, chat_prefs, s->integration_account };
     AccountRosterManager *roster = account_roster_manager_create(&roster_deps);
     IChatExporter *exporter = text_chat_exporter_create();
 
