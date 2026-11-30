@@ -144,7 +144,12 @@ static AccountId named(ControlServer *s, const cJSON *ref) {
 }
 
 int control_request_account(ControlServer *s, const ControlSession *session, const ControlRequest *req) {
-    if (!several(s) && s->view != CONTROL_VIEW_INTEGRATION) return 0;
+    if (!several(s)) {
+        if (s->view != CONTROL_VIEW_INTEGRATION) return 0;
+        /* The integration has no account to be served without a roster and a directory; it must not reach for either. */
+        control_fail(s, session->conn, req->id, "not_found", "No such account");
+        return -1;
+    }
     const cJSON *ref = req->args ? cJSON_GetObjectItemCaseSensitive(req->args, "account") : NULL;
     AccountId id = ref && !cJSON_IsNull(ref) ? named(s, ref) : control_default_account(s);
     if (id == ACCOUNT_ID_NONE || control_serve_account(s, id) != 0) {

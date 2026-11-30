@@ -226,6 +226,11 @@ void control_sender_name(ControlServer *s, const Message *m, char *out, unsigned
 /* ---- the handshake ------------------------------------------------------ */
 
 static void hello(ControlServer *s, ControlSession *session, const ControlRequest *req) {
+    /* One hello a connection: a second could swap the origin the first one was let in under. */
+    if (session->greeted) {
+        control_fail(s, session->conn, req->id, "bad_request", "This connection has already said hello");
+        return;
+    }
     const cJSON *protocol = cJSON_GetObjectItemCaseSensitive(req->args, "protocol");
     if (protocol && (!cJSON_IsNumber(protocol) || protocol->valueint != CONTROL_PROTOCOL)) {
         control_fail(s, session->conn, req->id, "protocol", "This tawk speaks control protocol 1");

@@ -1957,6 +1957,21 @@ static void test_integration_hello(void) {
     CHECK(r && result(r), "the right token under the right name is greeted");
     cJSON_Delete(r);
 
+    /* a second hello is refused, whatever origin it asks for, and the first one stands */
+    say(conn, "{\"id\":\"ih6b\",\"op\":\"hello\",\"args\":{\"client\":\"test\",\"protocol\":1,\"origin\":\"cli\"}}");
+    r = reply("ih6b");
+    CHECK(r && !result(r) && !strcmp(error_code(r), "bad_request"), "a second hello on a greeted connection is refused");
+    cJSON_Delete(r);
+    say(conn, "{\"id\":\"ih6c\",\"op\":\"send_file\",\"args\":{\"chat\":\"Mom\"}}");
+    r = reply("ih6c");
+    CHECK(r && !strcmp(error_code(r), "not_allowed"), "and the connection is still the integration, which may not send a file");
+    cJSON_Delete(r);
+    /* with no roster or directory behind it, the integration has no account to reach: not found, and no crash */
+    say(conn, "{\"id\":\"ih6d\",\"op\":\"list_chats\"}");
+    r = reply("ih6d");
+    CHECK(r && !strcmp(error_code(r), "not_found"), "an integration request with no roster answers not_found");
+    cJSON_Delete(r);
+
     {
         static const char *const KEYS[] = { "integration_enabled", "integration_account", "integration_per_minute", "integration_per_hour", "integration_per_day" };
         for (int k = 0; k < 5; k++) {
