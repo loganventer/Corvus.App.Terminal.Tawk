@@ -5,6 +5,8 @@
  * send goes out through the right account, and events say whose they are. */
 #include <time.h>
 #include "clients/control/control_server.h"
+#include "../src/clients/control/control_server_state.h"
+#include "utilities/clock_util.h"
 #include "clients/tui/approval_queue.h"
 #include "cJSON.h"
 #include "managers/account_roster_manager.h"
@@ -797,6 +799,17 @@ static void test_integration_send(AccountId closed) {
     answer_first(0);
     r = reply("u3");
     CHECK(r && !ok(r) && !strcmp(error_code(r), "declined") && w->texts == before + 2, "when you decline, the integration is told declined and nothing is sent");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    /* nobody answers: after the window the integration is told timed_out, the card is withdrawn and nothing is sent */
+    say(studio, "{\"id\":\"u3t\",\"op\":\"send_message\",\"args\":{\"chat\":\"Quiet\",\"text\":\"anyone?\"}}");
+    CHECK(approval_queue_count(queue) == 1, "a send that asks waits for you");
+    clear_outbox();
+    control_writes_tick(server, clock_now_ms() + 6 * 60 * 1000);
+    r = reply("u3t");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "timed_out") && w->texts == before + 2 && approval_queue_count(queue) == 0,
+          "when nobody answers in time, the integration is told timed_out and nothing is sent");
     cJSON_Delete(r);
     clear_outbox();
 
