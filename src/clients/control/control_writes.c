@@ -188,7 +188,7 @@ static int integration_write(ControlServer *s, ControlSession *session, ControlP
     IntegrationContactFacts facts = { chat != NULL, chat ? messaging_manager_received_count(s->deps.messaging, p->chat_jid) : -1, p->new_chat };
     IntegrationContactVerdict contact = is_read_mark ? INTEGRATION_CONTACT_UNATTENDED : integration_first_contact_check(&facts);
     int bound = s->account != ACCOUNT_ID_NONE && s->account == control_integration_account(s);
-    IntegrationDecision d = integration_policy_decide(control_settings(s), p->op, bound, content, contact, strcmp(p->op, "send_file") == 0);
+    IntegrationDecision d = integration_policy_decide(control_settings(s), p->op, bound, content, contact);
     if (d.verdict == INTEGRATION_VERDICT_REFUSE || (!is_send && !is_read_mark)) {
         record(s, p, AUTOMATION_OUTCOME_REFUSED);
         control_fail(s, p->conn, p->request_id, "not_allowed", d.reason);

@@ -21,15 +21,12 @@ typedef struct IntegrationDecision {
  *   the integration is switched off, or has no account set ... refuse
  *   the request is for another account ....................... refuse
  *   the operation is not on the allowlist ..................... refuse
- *   a file ..................................................... ask
  *   the content rule says ask .................................. ask
  *   the first-contact rule says ask ............................ ask
  *   otherwise .................................................. unattended
- * A file always asks, even though the allowlist keeps send_file out of an
- * integration session; the rule is stated here too, so it holds whichever way
- * the layers around it change. */
+ * A file is never sent: send_file is not on the allowlist, so it is refused
+ * with the rest (ADR 0001, decision 6). */
 IntegrationDecision integration_policy_decide(const Settings *settings, const char *op, int account_matches,
-                                              IntegrationContentVerdict content, IntegrationContactVerdict first_contact,
-                                              int is_file);
+                                              IntegrationContentVerdict content, IntegrationContactVerdict first_contact);
 
 #endif
