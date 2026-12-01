@@ -1,8 +1,8 @@
 /* The human relay: the requests waiting for you, shown to a client that
  * carries them to your phone (queue_subscribe), and your decision made there
- * (decide). Both need the relay token, and a decision needs the relay token, a secret of its own that no
- * agent holds, and counts as you deciding in tawk: it is never a
- * self-approval, so the hourly allowance does not apply to it. */
+ * (decide). Both need the relay token, a secret of its own that no agent
+ * holds; a decision with it counts as you deciding in tawk, so it is never a
+ * self-approval and the hourly allowance does not apply to it. */
 #include "control_server_state.h"
 #include "utilities/clock_util.h"
 #include "utilities/log.h"
