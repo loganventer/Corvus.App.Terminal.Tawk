@@ -777,7 +777,20 @@ static void test_human_relay(void) {
     say(agent, "{\"id\":\"r1\",\"op\":\"send_message\",\"args\":{\"chat\":\"Mom\",\"text\":\"one\"}}");
     CHECK(approval_queue_count(queue) == 1, "a send waits for you");
     int waiting = approval_queue_at(queue, 0)->id;
-    say(viewer, "{\"id\":\"q1\",\"op\":\"queue_subscribe\"}");
+    char line[300];
+    const char *wrong[] = { "", admin_token, "an-agent-token" };   /* none, the admin token, anything else */
+    for (int k = 0; k < 3; k++) {
+        if (k == 0) snprintf(line, sizeof(line), "{\"id\":\"qb0\",\"op\":\"queue_subscribe\"}");
+        else snprintf(line, sizeof(line), "{\"id\":\"qb%d\",\"op\":\"queue_subscribe\",\"args\":{\"relay_token\":\"%s\"}}", k, wrong[k]);
+        say(viewer, line);
+        snprintf(line, sizeof(line), "qb%d", k);
+        cJSON *denied = reply(line);
+        CHECK(denied && !strcmp(error_code(denied), "bad_token") && !cJSON_GetObjectItemCaseSensitive(denied, "result"), "queue_subscribe without the relay token (none, admin, agent) is bad_token and tells nothing");
+        cJSON_Delete(denied);
+    }
+    clear_outbox();
+    snprintf(line, sizeof(line), "{\"id\":\"q1\",\"op\":\"queue_subscribe\",\"args\":{\"relay_token\":\"%s\"}}", relay);
+    say(viewer, line);
     cJSON *r = reply("q1");
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(result(r), "items");
     const cJSON *item = cJSON_GetArrayItem(items, 0);

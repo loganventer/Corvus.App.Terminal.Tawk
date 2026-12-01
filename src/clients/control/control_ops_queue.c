@@ -1,6 +1,6 @@
 /* The human relay: the requests waiting for you, shown to a client that
  * carries them to your phone (queue_subscribe), and your decision made there
- * (decide). A decision needs the relay token, a secret of its own that no
+ * (decide). Both need the relay token, and a decision needs the relay token, a secret of its own that no
  * agent holds, and counts as you deciding in tawk: it is never a
  * self-approval, so the hourly allowance does not apply to it. */
 #include "control_server_state.h"
@@ -46,6 +46,11 @@ static cJSON *item_json(ControlServer *s, const ControlPending *p) {
 }
 
 void control_op_queue_subscribe(ControlServer *s, ControlSession *session, const ControlRequest *req) {
+    /* The queue holds your messages' words: only the relay may follow it, and without the token nothing is told. */
+    if (!automation_manager_relay_token_ok(s->deps.automation, control_codec_string(req->args, "relay_token"))) {
+        control_fail(s, session->conn, req->id, "bad_token", "Only the human relay may follow the queue, with its own token");
+        return;
+    }
     session->queue_subscribed = 1;
     AccountId served = s->account;
     cJSON *items = cJSON_CreateArray();
