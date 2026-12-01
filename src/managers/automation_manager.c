@@ -7,6 +7,7 @@
 #include "engines/hourly_quota.h"
 #include "engines/integration_caps.h"
 #include "engines/rate_limiter.h"
+#include "engines/relay_token.h"
 #include "engines/recipient_resolver.h"
 #include "utilities/log.h"
 #include "utilities/str_util.h"
@@ -312,6 +313,10 @@ SelfApprovalVerdict automation_manager_self_approve(AutomationManager *m, const 
     if (verdict != SELF_APPROVAL_ALLOW) return verdict;
     if (!hourly_quota_take(&m->self_approvals, eff(m)->automation_self_per_hour, now_ms, retry_after_s)) return SELF_APPROVAL_RATE_LIMITED;
     return SELF_APPROVAL_ALLOW;
+}
+
+int automation_manager_relay_token_ok(AutomationManager *m, const char *token) {
+    return relay_token_matches(m->deps.relay_tokens, token);
 }
 
 void automation_manager_notice(AutomationManager *m, const char *text) {

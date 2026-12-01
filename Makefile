@@ -304,6 +304,7 @@ TESTS := $(BUILD)/tests/pty_idle_action_test $(BUILD)/tests/ncurses_mouse_queue_
          $(BUILD)/tests/reactions_dialog_test \
          $(BUILD)/tests/owner_chat_test \
          $(BUILD)/tests/agent_rules_test \
+         $(BUILD)/tests/relay_token_test \
          $(BUILD)/tests/lock_test \
          $(BUILD)/tests/chat_tools_test \
          $(BUILD)/tests/composer_words_test \
@@ -486,6 +487,10 @@ $(BUILD)/tests/summary_test: $(BUILD)/tests/summary_test.o $(filter-out $(BUILD)
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 
 $(BUILD)/tests/owner_chat_test: $(BUILD)/tests/owner_chat_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
+	$(call step,LD,$@)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
+
+$(BUILD)/tests/relay_token_test: $(BUILD)/tests/relay_token_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
 	$(call step,LD,$@)
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 

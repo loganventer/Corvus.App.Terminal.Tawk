@@ -136,6 +136,16 @@ void control_op_confirm(ControlServer *server, ControlSession *session, const Co
 void control_op_cancel_confirmation(ControlServer *server, ControlSession *session, const ControlRequest *req);
 /* Access admin: a client answers its own waiting request, showing the admin token. */
 void control_op_approve(ControlServer *server, ControlSession *session, const ControlRequest *req);
+/* The name of the chat `jid` as the user sees it, "" when there is none. */
+void control_chat_name(ControlServer *server, const char *jid, char *out, size_t size);
+/* The human relay (control_ops_queue.c): the waiting requests as items, to those that subscribed, and one decision. */
+void control_op_queue_subscribe(ControlServer *server, ControlSession *session, const ControlRequest *req);
+void control_op_decide(ControlServer *server, ControlSession *session, const ControlRequest *req);
+/* Tells the sessions that subscribed that `pending` was added, or is gone: "decided" (by whom, and how) or "expired". */
+void control_queue_added(ControlServer *server, const ControlPending *pending);
+void control_queue_gone(ControlServer *server, const ControlPending *pending, const char *change, const char *by, const char *action, const char *reason);
+/* Your decision from the human relay on the waiting request `approval_id`: 0 when it was waiting. */
+int  control_writes_relay_decide(ControlServer *server, int approval_id, int approved, const char *text, const char *reason);
 /* Your answer to a waiting request, given somewhere other than tawk's own window: 0 when it was waiting. */
 int  control_writes_answer(ControlServer *server, int approval_id, int approved);
 /* Changes the words of a waiting request, as you may in tawk's window: 0 when it was waiting and may be changed. */

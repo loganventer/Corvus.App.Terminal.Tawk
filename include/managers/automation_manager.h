@@ -104,6 +104,10 @@ void automation_manager_tick(AutomationManager *mgr);
  * set when RATE_LIMITED. */
 SelfApprovalVerdict automation_manager_self_approve(AutomationManager *mgr, const char *op, const Chat *chat,
                                                     const char *token, int64_t now_ms, int *retry_after_s);
+/* Whether `token` is the human-relay token. It is not the admin token and
+ * decides nothing about self-approval: the relay stands for you deciding on
+ * your phone, so what it answers is never counted against the hourly allowance. */
+int  automation_manager_relay_token_ok(AutomationManager *mgr, const char *token);
 /* A line for you about something a client did by itself, and the next one waiting (1 when there was one). */
 void automation_manager_notice(AutomationManager *mgr, const char *text);
 int  automation_manager_take_notice(AutomationManager *mgr, char *out, unsigned long size);

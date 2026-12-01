@@ -83,6 +83,8 @@ static const ControlOpEntry OPS[] = {
     { "confirm",                control_op_confirm, 0 },
     { "cancel_confirmation",    control_op_cancel_confirmation, 0 },
     { "approve",                control_op_approve, 0 },
+    { "queue_subscribe",        control_op_queue_subscribe, 1 },
+    { "decide",                 control_op_decide, 0 },
     { "subscribe",              control_op_subscribe, 1 },
     { "unsubscribe",            control_op_unsubscribe, 0 },
 };
@@ -308,6 +310,7 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
     if (s->deps.reminders) cJSON_AddItemToArray(features, cJSON_CreateString("reminders"));
     cJSON_AddItemToArray(features, cJSON_CreateString("awaiting_replies"));
     cJSON_AddItemToArray(features, cJSON_CreateString("send_file"));
+    cJSON_AddItemToArray(features, cJSON_CreateString("human_relay"));
     if (s->deps.sounds) cJSON_AddItemToArray(features, cJSON_CreateString("chat_tones"));
     if (s->deps.directory && s->deps.roster) {              /* this tawk serves each request from the account it names */
         cJSON_AddBoolToObject(r, "multi_account", 1);

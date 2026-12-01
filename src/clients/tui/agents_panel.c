@@ -47,8 +47,8 @@ void agents_panel_open(AgentsPanel *p, AgentsView view) {
 static int log_matches(const AgentsPanel *p, const AutomationEntry *e) {
     if (e->outcome == AUTOMATION_OUTCOME_READ && !p->log_reads) return 0;
     switch (p->log_filter) {
-        case 1: if (e->outcome != AUTOMATION_OUTCOME_DONE && e->outcome != AUTOMATION_OUTCOME_APPROVED && e->outcome != AUTOMATION_OUTCOME_ALLOWED && e->outcome != AUTOMATION_OUTCOME_SELF_APPROVED) return 0; break;
-        case 2: if (e->outcome != AUTOMATION_OUTCOME_DECLINED && e->outcome != AUTOMATION_OUTCOME_TIMED_OUT) return 0; break;
+        case 1: if (e->outcome != AUTOMATION_OUTCOME_DONE && e->outcome != AUTOMATION_OUTCOME_APPROVED && e->outcome != AUTOMATION_OUTCOME_ALLOWED && e->outcome != AUTOMATION_OUTCOME_SELF_APPROVED && e->outcome != AUTOMATION_OUTCOME_RELAY_APPROVED) return 0; break;
+        case 2: if (e->outcome != AUTOMATION_OUTCOME_DECLINED && e->outcome != AUTOMATION_OUTCOME_RELAY_DECLINED && e->outcome != AUTOMATION_OUTCOME_TIMED_OUT) return 0; break;
         case 3: if (e->outcome != AUTOMATION_OUTCOME_REFUSED && e->outcome != AUTOMATION_OUTCOME_FAILED && e->outcome != AUTOMATION_OUTCOME_RATE_LIMITED) return 0; break;
         default: break;
     }
@@ -507,7 +507,7 @@ static void draw_log(AgentsPanel *p, const AgentsPanelModel *m, UiRect list, UiR
         char client[64], chat[160];
         snprintf(line, sizeof(line), "%-10s %s %-16.16s %s %-23.23s %s", when, column(client, sizeof(client), e->client, 12),
                  e->op, column(chat, sizeof(chat), who, label[0] ? 24 : 16), automation_outcome_name(e->outcome), e->summary);
-        int bad = e->outcome == AUTOMATION_OUTCOME_DECLINED || e->outcome == AUTOMATION_OUTCOME_REFUSED || e->outcome == AUTOMATION_OUTCOME_FAILED;
+        int bad = e->outcome == AUTOMATION_OUTCOME_DECLINED || e->outcome == AUTOMATION_OUTCOME_RELAY_DECLINED || e->outcome == AUTOMATION_OUTCOME_REFUSED || e->outcome == AUTOMATION_OUTCOME_FAILED;
         tui_text(list.y + row, list.x, list.w, line, bad && i != p->selected[2] ? attr | ATTR_DIM : attr);
     }
     int at = p->selected[2];

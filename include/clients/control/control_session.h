@@ -21,6 +21,7 @@ typedef struct ControlSession {
     char          doing[160];      /* what the agent says it is working on; "" until it says */
     char          label[64];       /* what it says tells it apart from others of the same name */
     int           subscribed;
+    int           queue_subscribed;        /* it asked to hear about the requests waiting for you (queue_subscribe) */
     int           all_chats;               /* subscribed to every chat it may see */
     char          chats[CONTROL_SESSION_CHATS][128];
     int           chat_count;

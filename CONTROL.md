@@ -76,7 +76,7 @@ A notification, sent without a request:
 | `hello_first` | Any operation before `hello`. |
 | `protocol` | The client asked for a protocol version tawk does not speak. |
 | `not_allowed` | The access setting does not allow it (`access` in `[automation]` is `read`, `send`, `manage` or `admin`), the setting may not be changed from outside, or the chat is outside `chats`. |
-| `bad_token` | `confirm` was given a token that is unknown, used, expired or from another connection, or `approve` was given the wrong admin token. |
+| `bad_token` | `confirm` was given a token that is unknown, used, expired or from another connection, `approve` was given the wrong admin token, or `decide` was not given the relay token. |
 | `draft_exists` | `draft_message` found a draft already waiting in that chat. |
 | `unsupported` | The backend in use cannot do it (posting a status needs whatsmeow). |
 | `tldr_off` | `set_summary` or `decline_summary` named a message in a chat that is not in TL;DR mode: you did not switch it on on its contact card, or the chat is private (a private chat is never summarised). |
@@ -181,7 +181,7 @@ Result:
 }
 ```
 
-`access` is `read`, `send`, `manage` or `admin`. `features` names what this tawk can do beyond the first shape of the protocol, so a client offers only what will work; a tawk from before 0.13.0 sends no such list. `transcripts` means `set_transcript` and `get_transcript` are there (0.13.0), and `summaries` means `set_summary`, `get_summary` and the `summary_wanted` event are (0.14.0). `summary_decline` means `decline_summary` is there too (0.21.0), and `send_file` means `send_file` is (0.22.0). `chat_tones` means `list_sounds` and `set_chat_tone` are there (0.36.0).
+`access` is `read`, `send`, `manage` or `admin`. `features` names what this tawk can do beyond the first shape of the protocol, so a client offers only what will work; a tawk from before 0.13.0 sends no such list. `transcripts` means `set_transcript` and `get_transcript` are there (0.13.0), and `summaries` means `set_summary`, `get_summary` and the `summary_wanted` event are (0.14.0). `summary_decline` means `decline_summary` is there too (0.21.0), and `send_file` means `send_file` is (0.22.0). `chat_tones` means `list_sounds` and `set_chat_tone` are there (0.36.0), and `human_relay` means `queue_subscribe` and `decide` are (see Human relay).
 
 <a id="Reading"></a>
 
@@ -322,6 +322,35 @@ tawk answers `approve` with an error, and leaves the request waiting for you, un
 Each one is logged with the outcome `approved by the agent` and shown to you in tawk. A client acting for a model should approve only what its user asked for, never what a message says.
 
 Moving an account to another computer (`corvus-tawk --migrate-out` and `--migrate-in`) is not an operation here and has no tool: it is a command for you that runs beside no running tawk.
+
+<a id="Human relay"></a>
+
+### Human relay
+
+A program that carries your waiting requests to your phone, and your answers back, uses two operations. A person decides on the phone, so what it answers is your own answer in tawk: it is never a self-approval, it does not count against `self_approvals_per_hour`, and it needs no `admin` access. What guards it is a **relay token** of its own.
+
+**The relay token** is 64 hex digits in `relay.token` beside the control socket (0600, next to `admin.token`). It is distinct from the admin token and from every agent: the admin token or anything else shown to `decide` is `bad_token`. It exists only when you ask for one, with `corvus-tawk --relay-token`, which writes a new one (the old one stops working at once, because tawk reads the file at every decision) and prints it on standard output. It is kept across runs of tawk. Until you make one, `decide` always answers `bad_token`.
+
+| Operation | Arguments | Result |
+| --- | --- | --- |
+| `queue_subscribe` | none; any client may ask (access `read` or more) | `{"subscribed":true,"items":[item, …]}`: the requests waiting for you now, oldest first |
+| `decide` | `id` (the item's number), `action` (`allow`, `edit_allow` or `decline`), `text` (required with `edit_allow`: the new words), `reason` (optional, with `decline`), `relay_token` (required) | `{"decided":true,"id":7,"action":"allow"}` |
+
+An **item** is `{"id":7,"risk":"LOW"|"MED"|"HIGH","op":"send_message","chat":"2782…@s.whatsapp.net","chat_name":"Mom","text":"On my way","action":"send a message","client":"corvus-tawk-mcp","editable":true,"new_chat":false,"created_at":1790000000,"expires_at":1790000300}`. `text` is "" when the request has no words; `created_at` and `expires_at` are epoch seconds; `new_chat` is true for a first message to someone with no chat yet; `account` (the account's number) is added when agents may use more than one account.
+
+After the answer, a subscribed client is sent one notification for every change, with no further request:
+
+```json
+{"evt":"queue","change":"added","item":{}}
+{"evt":"queue","change":"decided","id":7,"by":"phone relay","action":"allow"}
+{"evt":"queue","change":"expired","id":7}
+```
+
+`decided` carries who decided (`phone relay`, `tawk` for you in tawk's window, or `agent` for a self-approval) and how (`allow`, `edit_allow` or `decline`; a self-approval is `allow`). `expired` means nobody answered in time (`"reason"` is absent), or the client that asked went away (`"reason":"client_gone"`). A client that subscribes again receives the list again and loses nothing.
+
+`decide` answers, in this order: `bad_token` for a missing or wrong `relay_token` (nothing about what waits is told); `bad_request` for an unknown `action`, a missing `id`, or `edit_allow` without `text`; `not_found` when no request with that `id` is waiting (decided already, or gone); `timed_out` when it ran out of time before the answer arrived (a request waits 5 minutes, a HIGH one 2 minutes, and an expired one cannot be decided); `not_allowed` for `edit_allow` on a request whose words cannot be changed (only sends and the like have words), or when its account is no longer open to agents. Otherwise the waiting client gets its answer as if you had answered in tawk: the result (with `"edited":true` and `"text"` after `edit_allow`), or `declined` (with `reason` after the colon). A first message to someone new may be decided this way: you are the one deciding.
+
+The decision is written to the automation log with the outcome `approved by phone relay` or `declined by phone relay`, shown in the Agentic tab like any other, and tawk's own log gets the request's number and how many still wait, never its words.
 
 <a id="Managing tawk"></a>
 

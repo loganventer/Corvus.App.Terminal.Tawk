@@ -4,7 +4,7 @@
 
 static const char *const NAMES[AUTOMATION_OUTCOME_COUNT] = {
     "done", "approved", "declined", "timed out", "refused", "rate limited", "failed", "connected", "read", "allowed for the session",
-    "approved by the agent"
+    "approved by the agent", "approved by phone relay", "declined by phone relay"
 };
 
 const char *automation_outcome_name(AutomationOutcome o) {

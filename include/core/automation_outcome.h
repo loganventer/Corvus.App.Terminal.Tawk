@@ -14,6 +14,8 @@ typedef enum AutomationOutcome {
     AUTOMATION_OUTCOME_READ,            /* it looked at something */
     AUTOMATION_OUTCOME_ALLOWED,         /* allowed by an earlier "for this session" */
     AUTOMATION_OUTCOME_SELF_APPROVED,   /* the client answered its own request, as access admin lets it */
+    AUTOMATION_OUTCOME_RELAY_APPROVED,  /* you said yes on your phone, through the human relay */
+    AUTOMATION_OUTCOME_RELAY_DECLINED,  /* you said no on your phone, through the human relay */
     AUTOMATION_OUTCOME_COUNT
 } AutomationOutcome;
 
