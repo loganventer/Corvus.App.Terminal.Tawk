@@ -82,6 +82,9 @@
 #include "resource_access/sqlite_account_store.h"
 #include "resource_access/sqlite_chat_prefs_store.h"
 #include "resource_access/file_admin_token_store.h"
+#include "resource_access/file_relay_token_store.h"
+#include "engines/relay_token.h"
+#include "utilities/relay_token_path.h"
 #include "resource_access/sqlite_automation_log.h"
 #include "resource_access/sqlite_integration_sends.h"
 #include "resource_access/sqlite_chat_store.h"
@@ -139,6 +142,7 @@ typedef struct Options {
     const char *backend;
     int         debug;
     int         doctor;
+    int         relay_token;        /* --relay-token */
     int         update;
     int         reinstall;
     int         yes;
@@ -166,6 +170,7 @@ static void usage(void) {
            "  --backend NAME    whatsmeow (in-process) or baileys (Node.js sidecar)\n"
            "  --debug           verbose logging to the log file\n"
            "  --doctor          check the setup and say what is missing\n"
+           "  --relay-token     make a new human-relay token (for the program that carries your answers from your phone)\n"
            "  --update [--yes]  install the newest version from GitHub, if there is one\n"
            "  --reinstall       install the newest version again, even when up to date\n"
            "  --encrypt         encrypt your chats with a passphrase asked at every start\n"
@@ -203,6 +208,7 @@ static int parse_args(int argc, char **argv, Options *o) {
         }
         if (is_option(argv[i], "debug")) { o->debug = 1; continue; }
         if (is_option(argv[i], "doctor")) { o->doctor = 1; continue; }
+        if (is_option(argv[i], "relay-token")) { o->relay_token = 1; continue; }
         if (is_option(argv[i], "update")) { o->update = 1; continue; }
         if (is_option(argv[i], "reinstall")) { o->update = o->reinstall = 1; continue; }
         if (is_option(argv[i], "yes") || !strcmp(argv[i], "-y")) { o->yes = 1; continue; }
@@ -406,6 +412,26 @@ static void warn_if_legacy_name(const char *argv0) {
                 APP_NAME, APP_LEGACY_NAME, APP_NAME);
 }
 
+/* Makes a new human-relay token, replacing the old one at once: a running tawk reads it afresh at every decision.
+ * The token goes to standard output alone; where it was kept goes to standard error. */
+static int run_relay_token(void) {
+    char path[600], dir[600], token[RELAY_TOKEN_SIZE];
+    relay_token_path(path, sizeof(path));
+    str_copy(dir, sizeof(dir), path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = '\0'; path_mkdir_p(dir, 0700); }
+    IRelayTokenStore *store = file_relay_token_store_create(path);
+    int rc = store ? relay_token_issue(store, token, sizeof(token)) : -1;
+    if (store) store->destroy(store);
+    if (rc != 0) {
+        fprintf(stderr, "%s: could not write the relay token to %s\n", APP_NAME, path);
+        return 1;
+    }
+    fprintf(stderr, "%s: the relay token is kept in %s (any earlier one no longer works)\n", APP_NAME, path);
+    printf("%s\n", token);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     warn_if_legacy_name(argc > 0 ? argv[0] : NULL);
     ControlCommandKind command = argc > 1 ? control_command_kind_of(argv[1]) : CONTROL_COMMAND_NONE;
@@ -415,6 +441,7 @@ int main(int argc, char **argv) {
     if (rc) return rc == 1 ? 0 : rc;
 
     setlocale(LC_ALL, "");
+    if (opt.relay_token) return run_relay_token();
     if (opt.update) return run_update(&opt, argv[0]);
     umask(077);
     signal(SIGPIPE, SIG_IGN);
@@ -586,11 +613,14 @@ int main(int argc, char **argv) {
     char admin_token_file[600];
     admin_token_path(admin_token_file, sizeof(admin_token_file));
     IAdminTokenStore *admin_tokens = file_admin_token_store_create(admin_token_file);
+    char relay_token_file[600];
+    relay_token_path(relay_token_file, sizeof(relay_token_file));
+    IRelayTokenStore *relay_tokens = file_relay_token_store_create(relay_token_file);
     char integration_token_file[600];
     integration_token_path(integration_token_file, sizeof(integration_token_file));
     IAdminTokenStore *integration_tokens = file_admin_token_store_create(integration_token_file);
     AutomationManagerDeps automation_deps = { automation_log, s, admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), integration_tokens,
-                                              sqlite_integration_sends_create(db) };
+                                              sqlite_integration_sends_create(db), relay_tokens };
     AutomationManager *automation = automation_manager_create(&automation_deps);
     ILabelStore *label_store = sqlite_label_store_create(db);
     LabelManager *labels = label_store ? label_manager_create(label_store) : NULL;
@@ -661,6 +691,7 @@ int main(int argc, char **argv) {
     automation_manager_destroy(automation);
     if (admin_tokens) admin_tokens->destroy(admin_tokens);
     if (integration_tokens) integration_tokens->destroy(integration_tokens);
+    if (relay_tokens) relay_tokens->destroy(relay_tokens);
     if (automation_log) automation_log->destroy(automation_log);
     media_manager_destroy(media);
     account_host_destroy(host);

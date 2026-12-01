@@ -9,12 +9,18 @@
 #include "engines/integration_first_contact_rule.h"
 #include "engines/integration_policy.h"
 #include "utilities/clock_util.h"
+#include "utilities/log.h"
 #include "utilities/str_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* What the log says of a decision from the phone: the request's number and how many still wait, never its words. */
+static void log_relay_decision(int approval_id, int approved, int still_waiting) {
+    LOG_INFO("relay: request %d %s, %d still waiting", approval_id, approved ? "allowed" : "declined", still_waiting);
+}
 
 static void summary_of(const ControlPending *p, char *out, size_t size) {
     if (p->text && *p->text) str_copy(out, size, p->text);
@@ -83,7 +89,7 @@ static void carry_out(ControlServer *s, ControlPending *p, AutomationOutcome don
     finish(s, p, done);
 }
 
-static void chat_name(ControlServer *s, const char *jid, char *out, size_t size) {
+void control_chat_name(ControlServer *s, const char *jid, char *out, size_t size) {
     out[0] = '\0';
     if (!jid[0]) return;
     const Chat *c = control_visible_chat(s, jid);
@@ -94,7 +100,7 @@ static void chat_name(ControlServer *s, const char *jid, char *out, size_t size)
 /* The chat as a notice names it: with the account, when agents may use more than one. */
 static void chat_place(ControlServer *s, const char *jid, char *out, size_t size) {
     char name[128], label[ACCOUNT_LABEL_SIZE];
-    chat_name(s, jid, name, sizeof(name));
+    control_chat_name(s, jid, name, sizeof(name));
     control_account_label(s, label, sizeof(label));
     if (label[0] && name[0]) snprintf(out, size, "%s (%s)", name, label);
     else str_copy(out, size, name);
@@ -110,7 +116,7 @@ static void prompt(ControlServer *s, ControlPending *p) {
     str_copy(req.client, sizeof(req.client), p->client);
     str_copy(req.op, sizeof(req.op), p->op);
     str_copy(req.chat_jid, sizeof(req.chat_jid), p->chat_jid);
-    chat_name(s, p->chat_jid, req.chat_name, sizeof(req.chat_name));
+    control_chat_name(s, p->chat_jid, req.chat_name, sizeof(req.chat_name));
     req.account = p->account;
     control_account_label(s, req.account_label, sizeof(req.account_label));
     str_copy(req.action, sizeof(req.action), p->action);
@@ -140,6 +146,7 @@ static void ask(ControlServer *s, ControlPending *p) {
     prompt(s, p);
     s->pending[s->pending_count++] = *p;
     s->changed = 1;
+    control_queue_added(s, &s->pending[s->pending_count - 1]);
     cJSON *evt = cJSON_CreateObject();
     cJSON_AddStringToObject(evt, "id", p->request_id);
     cJSON_AddStringToObject(evt, "state", "waiting");
@@ -382,6 +389,7 @@ void control_op_approve(ControlServer *s, ControlSession *session, const Control
     snprintf(notice, sizeof(notice), "\xF0\x9F\xA4\x96 %s answered its own request to %s%s%s", p->client, p->action, name[0] ? " in " : "", name);
     automation_manager_notice(s->deps.automation, notice);
     carry_out(s, p, AUTOMATION_OUTCOME_SELF_APPROVED);            /* the waiting request gets its own answer */
+    control_queue_gone(s, p, "decided", "agent", "allow", NULL);
     remove_pending(s, at);
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "approved", 1);
@@ -389,26 +397,32 @@ void control_op_approve(ControlServer *s, ControlSession *session, const Control
     control_reply(s, session->conn, control_codec_ok(req->id, r));
 }
 
-/* Your answer to the waiting request at `at`, wherever you gave it. */
-static void settle(ControlServer *s, int at, ApprovalAnswer *answer) {
+/* Your answer to the waiting request at `at`, wherever you gave it: in tawk, or on your phone through the human
+ * relay (`relay`, with the `reason` you gave for declining, or NULL). */
+static void settle(ControlServer *s, int at, ApprovalAnswer *answer, int relay, const char *reason) {
     ControlPending *p = &s->pending[at];
+    const char *how = !answer->approved ? "decline" : "allow";
     if (answer->approved) {
         if (answer->text && p->editable && (!p->text || strcmp(answer->text, p->text) != 0)) {
             free(p->text);
             p->text = answer->text;
             answer->text = NULL;
             p->edited = 1;
+            how = "edit_allow";
         }
         ControlSession *session = control_session_of(s, p->conn);
         char key[CONTROL_ALLOWANCE_KEY_SIZE];
         allowance_key(p, key, sizeof(key));
         if (answer->remember && session && p->kind != WRITE_KIND_DESTRUCTIVE &&
             !chat_agent_rules_always_asks(automation_manager_chat_rule(s->deps.automation, p->chat_jid))) control_session_allow(session, p->op, key);
-        carry_out(s, p, AUTOMATION_OUTCOME_APPROVED);
+        carry_out(s, p, relay ? AUTOMATION_OUTCOME_RELAY_APPROVED : AUTOMATION_OUTCOME_APPROVED);
     } else {
-        record(s, p, AUTOMATION_OUTCOME_DECLINED);
-        control_fail(s, p->conn, p->request_id, "declined", "Declined by the user");
+        record(s, p, relay ? AUTOMATION_OUTCOME_RELAY_DECLINED : AUTOMATION_OUTCOME_DECLINED);
+        char why[300] = "Declined by the user";
+        if (reason && *reason) snprintf(why, sizeof(why), "Declined by the user: %s", reason);
+        control_fail(s, p->conn, p->request_id, "declined", why);
     }
+    control_queue_gone(s, p, "decided", relay ? "phone relay" : "tawk", how, NULL);
     remove_pending(s, at);
 }
 
@@ -425,7 +439,22 @@ int control_writes_answer(ControlServer *s, int approval_id, int approved) {
     memset(&answer, 0, sizeof(answer));
     answer.id = approval_id;
     answer.approved = approved;
-    settle(s, at, &answer);
+    settle(s, at, &answer, 0, NULL);
+    return 0;
+}
+
+int control_writes_relay_decide(ControlServer *s, int approval_id, int approved, const char *text, const char *reason) {
+    int at = find_pending(s, approval_id);
+    if (at < 0) return -1;
+    if (s->deps.approvals) s->deps.approvals->withdraw(s->deps.approvals, approval_id);   /* it leaves tawk's window too */
+    ApprovalAnswer answer;
+    memset(&answer, 0, sizeof(answer));
+    answer.id = approval_id;
+    answer.approved = approved;
+    answer.text = approved && text ? str_dup(text) : NULL;
+    settle(s, at, &answer, 1, reason);
+    approval_answer_dispose(&answer);
+    log_relay_decision(approval_id, approved, s->pending_count);
     return 0;
 }
 
@@ -450,7 +479,7 @@ void control_writes_tick(ControlServer *s, int64_t now_ms) {
     ApprovalAnswer answer;
     while (s->deps.approvals && s->deps.approvals->take_answer(s->deps.approvals, &answer)) {
         int at = find_pending(s, answer.id);
-        if (at >= 0) settle(s, at, &answer);
+        if (at >= 0) settle(s, at, &answer, 0, NULL);
         approval_answer_dispose(&answer);
     }
     for (int i = s->pending_count - 1; i >= 0; i--) {
@@ -459,6 +488,7 @@ void control_writes_tick(ControlServer *s, int64_t now_ms) {
         s->deps.approvals->withdraw(s->deps.approvals, p->approval_id);
         record(s, p, AUTOMATION_OUTCOME_TIMED_OUT);
         control_fail(s, p->conn, p->request_id, "timed_out", "Nobody answered in tawk in time, so it was declined");
+        control_queue_gone(s, p, "expired", NULL, NULL, NULL);
         remove_pending(s, i);
     }
     for (int i = s->confirmation_count - 1; i >= 0; i--) {
@@ -485,6 +515,7 @@ void control_writes_forget(ControlServer *s, int conn) {
         if (s->pending[i].conn != conn) continue;
         if (s->deps.approvals) s->deps.approvals->withdraw(s->deps.approvals, s->pending[i].approval_id);
         record(s, &s->pending[i], AUTOMATION_OUTCOME_FAILED);
+        control_queue_gone(s, &s->pending[i], "expired", NULL, NULL, "client_gone");
         remove_pending(s, i);
     }
     for (int i = s->confirmation_count - 1; i >= 0; i--) {

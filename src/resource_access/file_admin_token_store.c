@@ -1,8 +1,7 @@
 #include "resource_access/file_admin_token_store.h"
+#include "utilities/secret_file.h"
 #include "utilities/str_util.h"
 
-#include <fcntl.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -11,19 +10,9 @@ typedef struct FileAdminTokenStore {
     char path[600];
 } FileAdminTokenStore;
 
-/* Written beside itself and renamed, so a reader never sees half a token. */
 static int token_save(IAdminTokenStore *self, const char *token) {
     FileAdminTokenStore *s = self->ctx;
-    char part[640];
-    snprintf(part, sizeof(part), "%s.part", s->path);
-    unlink(part);
-    int fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return -1;
-    size_t n = strlen(token);
-    int ok = write(fd, token, n) == (ssize_t)n && write(fd, "\n", 1) == 1;
-    if (close(fd) != 0) ok = 0;
-    if (!ok || rename(part, s->path) != 0) { unlink(part); return -1; }
-    return 0;
+    return secret_file_write(s->path, token);
 }
 
 static void token_remove(IAdminTokenStore *self) {

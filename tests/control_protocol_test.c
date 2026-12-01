@@ -10,6 +10,7 @@
 #include "core/settings.h"
 #include "engines/ai_disclaimer.h"
 #include "engines/hourly_quota.h"
+#include "engines/relay_token.h"
 #include "managers/automation_manager.h"
 #include "managers/messaging_manager.h"
 #include "managers/scheduling_manager.h"
@@ -37,9 +38,11 @@
 #include "resource_access/sqlite_receipt_store.h"
 #include "resource_access/sqlite_scheduled_message_store.h"
 #include "resource_access/text_chat_exporter.h"
+#include "utilities/clock_util.h"
 #include "utilities/event_queue.h"
 #include "utilities/path_util.h"
 #include "utilities/str_util.h"
+#include "../src/clients/control/control_server_state.h"   /* to make a waiting request old */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +141,15 @@ static char integration_token[128];
 static int it_save(IAdminTokenStore *self, const char *token) { (void)self; str_copy(integration_token, sizeof(integration_token), token); return 0; }
 static void it_remove(IAdminTokenStore *self) { (void)self; integration_token[0] = '\0'; }
 static IAdminTokenStore integration_tokens = { NULL, it_save, it_remove, at_destroy };
+
+/* ---- the human-relay token, kept in memory ------------------------------------ */
+
+static char relay_secret[128];
+
+static int rt_save(IRelayTokenStore *self, const char *token) { (void)self; str_copy(relay_secret, sizeof(relay_secret), token); return 0; }
+static int rt_load(IRelayTokenStore *self, char *out, size_t size) { (void)self; if (!relay_secret[0]) return -1; str_copy(out, size, relay_secret); return 0; }
+static void rt_destroy(IRelayTokenStore *self) { (void)self; }
+static IRelayTokenStore relay_tokens = { NULL, rt_save, rt_load, rt_destroy };
 
 /* ---- the world under test ---------------------------------------------------- */
 
@@ -739,6 +751,143 @@ static void test_admin_answers_its_own(void) {
     CHECK(hourly_quota_take(&q, 2, 1000, &retry) && hourly_quota_take(&q, 2, 2000, &retry) && !hourly_quota_take(&q, 2, 3000, &retry) && retry == 3598,
           "the hourly allowance says when the next one is free");
     CHECK(hourly_quota_take(&q, 2, 1000 + 3600000, &retry), "and frees one as the oldest lapses");
+    clear_outbox();
+}
+
+static char line_buffer[900];
+
+static void decide(int conn, const char *id, int waiting, const char *action, const char *text, const char *token) {
+    char line[900];
+    snprintf(line, sizeof(line), "{\"id\":\"%s\",\"op\":\"decide\",\"args\":{\"id\":%d,\"action\":\"%s\",\"text\":\"%s\",\"relay_token\":\"%s\"}}",
+             id, waiting, action, text, token);
+    say(conn, line);
+}
+
+/* The human relay: it lists what waits, and decides with a token of its own that agents never hold. */
+static void test_human_relay(void) {
+    set_automation("admin", "Mom", 2);                        /* two self-approvals an hour, and Mom may be self-approved */
+    for (int c = 1; c < next_conn; c++) inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_CLOSED, c, NULL };   /* the sessions of earlier tests, so there is room */
+    tick();
+    int agent = open_client("mcp", NULL);
+    int viewer = open_client("mcp", NULL);
+    char relay[RELAY_TOKEN_SIZE];
+    CHECK(relay_token_issue(&relay_tokens, relay, sizeof(relay)) == 0 && strlen(relay) == 64, "a relay token is 64 hex digits, made on request");
+    CHECK(admin_token[0] && strcmp(relay, admin_token) != 0, "and it is not the admin token");
+
+    say(agent, "{\"id\":\"r1\",\"op\":\"send_message\",\"args\":{\"chat\":\"Mom\",\"text\":\"one\"}}");
+    CHECK(approval_queue_count(queue) == 1, "a send waits for you");
+    int waiting = approval_queue_at(queue, 0)->id;
+    char line[300];
+    const char *wrong[] = { "", admin_token, "an-agent-token" };   /* none, the admin token, anything else */
+    for (int k = 0; k < 3; k++) {
+        if (k == 0) snprintf(line, sizeof(line), "{\"id\":\"qb0\",\"op\":\"queue_subscribe\"}");
+        else snprintf(line, sizeof(line), "{\"id\":\"qb%d\",\"op\":\"queue_subscribe\",\"args\":{\"relay_token\":\"%s\"}}", k, wrong[k]);
+        say(viewer, line);
+        snprintf(line, sizeof(line), "qb%d", k);
+        cJSON *denied = reply(line);
+        CHECK(denied && !strcmp(error_code(denied), "bad_token") && !cJSON_GetObjectItemCaseSensitive(denied, "result"), "queue_subscribe without the relay token (none, admin, agent) is bad_token and tells nothing");
+        cJSON_Delete(denied);
+    }
+    clear_outbox();
+    snprintf(line, sizeof(line), "{\"id\":\"q1\",\"op\":\"queue_subscribe\",\"args\":{\"relay_token\":\"%s\"}}", relay);
+    say(viewer, line);
+    cJSON *r = reply("q1");
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(result(r), "items");
+    const cJSON *item = cJSON_GetArrayItem(items, 0);
+    CHECK(r && cJSON_GetArraySize(items) == 1 && cJSON_GetObjectItemCaseSensitive(item, "id")->valueint == waiting, "queue_subscribe lists the pending item");
+    CHECK(item && !strcmp(cJSON_GetObjectItemCaseSensitive(item, "risk")->valuestring, "MED") && !strcmp(cJSON_GetObjectItemCaseSensitive(item, "op")->valuestring, "send_message") &&
+          !strcmp(cJSON_GetObjectItemCaseSensitive(item, "chat")->valuestring, MOM) && !strcmp(cJSON_GetObjectItemCaseSensitive(item, "chat_name")->valuestring, "Mom") &&
+          !strcmp(cJSON_GetObjectItemCaseSensitive(item, "text")->valuestring, "one") && cJSON_GetObjectItemCaseSensitive(item, "created_at")->valuedouble > 1e9 &&
+          cJSON_GetObjectItemCaseSensitive(item, "expires_at")->valuedouble > cJSON_GetObjectItemCaseSensitive(item, "created_at")->valuedouble, "with its risk, op, chat, text and times");
+    cJSON_Delete(r);
+
+    int sent = texts;
+    decide(agent, "d1", waiting, "allow", "", admin_token);
+    r = reply("d1");
+    CHECK(r && !strcmp(error_code(r), "bad_token") && texts == sent, "the admin token does not decide");
+    cJSON_Delete(r);
+    decide(agent, "d2", waiting, "allow", "", "an-agent-token");
+    r = reply("d2");
+    CHECK(r && !strcmp(error_code(r), "bad_token") && texts == sent && approval_queue_count(queue) == 1, "nor does any other token, and the request still waits");
+    cJSON_Delete(r);
+    approve(agent, "d3", "r1", relay);
+    r = reply("d3");
+    CHECK(r && !strcmp(error_code(r), "bad_token") && texts == sent, "and the relay token is no admin token");
+    cJSON_Delete(r);
+
+    clear_outbox();
+    decide(viewer, "d4", waiting, "allow", "", relay);
+    r = reply("d4");
+    cJSON *done = reply("r1");
+    CHECK(r && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result(r), "decided")) && done && result(done) && texts == sent + 1 && !strcmp(last_text, "one"),
+          "decide with the relay token sends it, and the waiting request gets its answer");
+    CHECK(approval_queue_count(queue) == 0, "and you are no longer asked in tawk");
+    cJSON_Delete(r);
+    cJSON_Delete(done);
+    CHECK(saw_event("queue"), "the subscriber hears of it");
+    int heard = 0;
+    for (int i = 0; i < outbox_count; i++) heard |= strstr(outbox[i], "\"change\":\"decided\"") && strstr(outbox[i], "\"by\":\"phone relay\"") && strstr(outbox[i], "\"action\":\"allow\"");
+    CHECK(heard, "as decided by the phone relay");
+    AutomationEntry *log = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 1, &log, &n);
+    CHECK(n == 1 && log[0].outcome == AUTOMATION_OUTCOME_RELAY_APPROVED, "the log says the phone relay approved it");
+    CHECK(!strcmp(automation_outcome_name(log[0].outcome), "approved by phone relay"), "in those words");
+    free(log);
+    char notice[256];
+    CHECK(!automation_manager_take_notice(automation, notice, sizeof(notice)), "it was no self-approval");
+    decide(viewer, "d5", waiting, "allow", "", relay);
+    r = reply("d5");
+    CHECK(r && !strcmp(error_code(r), "not_found"), "a request cannot be decided twice");
+    cJSON_Delete(r);
+
+    /* edit_allow replaces the words; and the relay is not held to the hourly allowance of two */
+    say(agent, "{\"id\":\"r2\",\"op\":\"send_message\",\"args\":{\"chat\":\"Mom\",\"text\":\"two\"}}");
+    waiting = approval_queue_at(queue, 0)->id;
+    decide(viewer, "d6", waiting, "edit_allow", "two, edited", relay);
+    done = reply("r2");
+    CHECK(done && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result(done), "edited")) && !strcmp(last_text, "two, edited"), "edit_allow sends the new words");
+    cJSON_Delete(done);
+    for (int k = 0; k < 3; k++) {
+        char text[32], id[16];
+        snprintf(text, sizeof(text), "more %d", k);
+        snprintf(line_buffer, sizeof(line_buffer), "{\"id\":\"rm%d\",\"op\":\"send_message\",\"args\":{\"chat\":\"Mom\",\"text\":\"%s\"}}", k, text);
+        say(agent, line_buffer);
+        snprintf(id, sizeof(id), "dm%d", k);
+        decide(viewer, id, approval_queue_at(queue, 0)->id, "allow", "", relay);
+    }
+    CHECK(approval_queue_count(queue) == 0 && !strcmp(last_text, "more 2"), "any number of decisions, whatever the hourly self-approval limit");
+
+    say(agent, "{\"id\":\"r3\",\"op\":\"send_message\",\"args\":{\"chat\":\"Mom\",\"text\":\"no\"}}");
+    waiting = approval_queue_at(queue, 0)->id;
+    snprintf(line_buffer, sizeof(line_buffer), "{\"id\":\"d7\",\"op\":\"decide\",\"args\":{\"id\":\"%d\",\"action\":\"decline\",\"reason\":\"not now\",\"relay_token\":\"%s\"}}", waiting, relay);
+    sent = texts;
+    say(viewer, line_buffer);
+    done = reply("r3");
+    CHECK(done && !strcmp(error_code(done), "declined") && texts == sent, "decline declines it");
+    cJSON_Delete(done);
+
+    /* a HIGH request still runs out after 2 minutes, and then nobody can decide it */
+    say(agent, "{\"id\":\"h1\",\"op\":\"delete_message\",\"args\":{\"message_id\":\"M0\"}}");
+    r = reply("h1");
+    char confirm[160];
+    snprintf(confirm, sizeof(confirm), "{\"id\":\"h2\",\"op\":\"confirm\",\"args\":{\"token\":\"%s\"}}", cJSON_GetObjectItemCaseSensitive(result(r), "token")->valuestring);
+    cJSON_Delete(r);
+    say(agent, confirm);
+    const ApprovalRequest *high = approval_queue_at(queue, 0);
+    CHECK(high && high->risk == APPROVAL_RISK_HIGH && high->expires_ms - high->asked_ms == 2 * 60 * 1000, "a HIGH request is given 2 minutes");
+    waiting = high ? high->id : 0;
+    control_writes_pending(server, waiting)->expires_ms = clock_now_ms() - 1;
+    int before = deletes;
+    decide(viewer, "d8", waiting, "allow", "", relay);
+    r = reply("d8");
+    CHECK(r && !strcmp(error_code(r), "timed_out") && deletes == before, "an expired HIGH request cannot be decided");
+    cJSON_Delete(r);
+    done = reply("h2");
+    CHECK(done && !strcmp(error_code(done), "timed_out"), "it is declined as timed out");
+    cJSON_Delete(done);
+
+    set_automation("send", "", 20);
     clear_outbox();
 }
 
@@ -2098,7 +2247,7 @@ int main(void) {
     SchedulingManagerDeps sched_deps = { scheduled };
     SchedulingManager *scheduling = scheduling_manager_create(&sched_deps);
     IChatPrefsStore *chat_prefs = sqlite_chat_prefs_store_create(db);
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), &integration_tokens, NULL };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), &integration_tokens, NULL, &relay_tokens };
     automation = automation_manager_create(&automation_deps);
     automation_manager_set_chat_rule(automation, HIDDEN, CHAT_AGENT_HIDDEN);   /* kept from agents by its rule */
     queue = approval_queue_create();
@@ -2140,6 +2289,7 @@ int main(void) {
     test_disclaimer();
     test_send_file();
     test_admin_answers_its_own();
+    test_human_relay();
     test_someone_with_no_chat_yet();
     test_agent_rules();
     test_chat_tools();

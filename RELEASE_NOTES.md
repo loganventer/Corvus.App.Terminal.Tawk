@@ -4,6 +4,15 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.38.0 (2026-12-01)
+
+Requests waiting for you can be answered from your phone, and an integration account can be declared.
+
+- **Phone approval relay**: the control socket has two new operations, `queue_subscribe` and `decide`. A program that carries your answers from your phone follows the queue of requests waiting for you with `queue_subscribe` and answers them with `decide`. Both need the relay token, a secret of its own that no agent holds. A decision made this way counts as you deciding in tawk, so it is never a self-approval and the hourly allowance does not apply to it.
+- **`corvus-tawk --relay-token`** makes a new relay token and writes it beside the control socket, readable only by you. Running it again replaces the old token.
+- **Integration account**: a declared integration can connect to the control socket with its own token. It sees only its own account, every operation is checked against an allowlist, its sends follow content, first-contact and rate rules, and a repeated send with the same `client_ref` is noticed. A switch cuts it off at once. See ADR 0001.
+- The database moves to version 29, for the integration's send record.
+
 ## 0.37.1 (2026-11-19)
 
 An Ogg Opus file sent with `send_file` now arrives as a voice note.
@@ -12,7 +21,7 @@ An Ogg Opus file sent with `send_file` now arrives as a voice note.
 - Other audio files, and Ogg files that are not Opus, still go as audio files with their own mimetype.
 - A voice note has no caption, so a caption given with one is still not sent.
 - Both backends (whatsmeow and Baileys) behave the same. `make test` now also runs the bridge's and the sidecar's own tests.
-- The database is unchanged (still version 28).
+- The database moves to version 29, for the integration's send record.
 
 ## 0.37.0 (2026-11-12)
 

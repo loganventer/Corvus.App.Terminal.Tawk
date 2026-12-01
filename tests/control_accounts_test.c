@@ -1088,7 +1088,7 @@ int main(void) {
 
     IAutomationLog *log = sqlite_automation_log_create(db);
     test_log = log;
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens, sqlite_integration_sends_create(db) };
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens, sqlite_integration_sends_create(db), NULL };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
     /* The server looks for its socket file now and then; an ordinary file stands in for it. */
