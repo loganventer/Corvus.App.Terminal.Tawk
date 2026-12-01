@@ -12,7 +12,7 @@ void control_presence_send(ControlServer *s, const Chat *chat, const LiveMessage
     if (!chat || chat->is_group || !ref->detail[0] || !automation_manager_chat_allowed(s->deps.automation, chat)) return;
     for (int i = 0; i < s->session_count; i++) {
         ControlSession *session = &s->sessions[i];
-        if (!session->greeted || !control_session_follows(session, ref->chat_jid)) continue;
+        if (!session->greeted || !control_session_follows(session, ref->chat_jid) || !control_session_sees_account(s, session)) continue;
         if (!automation_manager_pushes_event(s->deps.automation, session->origin, LIVE_KIND_PRESENCE)) continue;
         cJSON *evt = cJSON_CreateObject();
         cJSON *c = cJSON_AddObjectToObject(evt, "chat");

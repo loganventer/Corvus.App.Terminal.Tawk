@@ -3,7 +3,10 @@
  * open to it, a request is served by the account it names or by the default
  * one, each account's own access level decides what may be done there, a
  * send goes out through the right account, and events say whose they are. */
+#include <time.h>
 #include "clients/control/control_server.h"
+#include "../src/clients/control/control_server_state.h"
+#include "utilities/clock_util.h"
 #include "clients/tui/approval_queue.h"
 #include "cJSON.h"
 #include "managers/account_roster_manager.h"
@@ -15,6 +18,7 @@
 #include "resource_access/json_theme_repository.h"
 #include "resource_access/sqlite_account_store.h"
 #include "resource_access/sqlite_automation_log.h"
+#include "resource_access/sqlite_integration_sends.h"
 #include "resource_access/sqlite_chat_prefs_store.h"
 #include "resource_access/sqlite_transcript_store.h"
 #include "resource_access/sqlite_chat_store.h"
@@ -50,6 +54,7 @@ static ControlInbound inbox[64];
 static int inbox_count;
 static char *outbox[MAX_LINES];
 static int outbox_count;
+static int outbox_conn[MAX_LINES];     /* who each line went to */
 
 static int ft_listen(IControlTransport *self, const char *path, char *why, unsigned long size) { (void)self; (void)path; (void)why; (void)size; return 0; }
 static void ft_stop(IControlTransport *self) { (void)self; }
@@ -62,8 +67,8 @@ static int ft_poll(IControlTransport *self, ControlInbound *out, int max) {
     return n;
 }
 static int ft_send(IControlTransport *self, int conn, const char *line) {
-    (void)self; (void)conn;
-    if (outbox_count < MAX_LINES) outbox[outbox_count++] = str_dup(line);
+    (void)self;
+    if (outbox_count < MAX_LINES) { outbox_conn[outbox_count] = conn; outbox[outbox_count++] = str_dup(line); }
     return 0;
 }
 static void ft_close(IControlTransport *self, int conn) { (void)self; (void)conn; }
@@ -120,6 +125,10 @@ static int at_save(IAdminTokenStore *self, const char *token) { (void)self; str_
 static void at_remove(IAdminTokenStore *self) { (void)self; admin_token[0] = '\0'; }
 static void at_destroy(IAdminTokenStore *self) { (void)self; }
 static IAdminTokenStore admin_tokens = { NULL, at_save, at_remove, at_destroy };
+static char integration_token[128];
+static int it_save(IAdminTokenStore *self, const char *token) { (void)self; str_copy(integration_token, sizeof(integration_token), token); return 0; }
+static void it_remove(IAdminTokenStore *self) { (void)self; integration_token[0] = '\0'; }
+static IAdminTokenStore integration_tokens = { NULL, it_save, it_remove, at_destroy };
 
 /* ---- the directory the control client is handed ----------------------------- */
 
@@ -139,6 +148,7 @@ static IAccountDirectory directory = { NULL, dir_count, dir_at, dir_find, dir_st
 
 static IControlTransport transport = { NULL, ft_listen, ft_stop, ft_poll, ft_send, ft_close, NULL };
 static SettingsManager *settings_mgr;
+static IAutomationLog *test_log;
 static AccountRosterManager *roster;
 static AutomationManager *automation;
 static ApprovalQueue *queue;
@@ -601,6 +611,422 @@ static void test_transcripts_are_per_account(AccountId work) {
     clear_outbox();
 }
 
+static void set_integration(int enabled, const char *account) {
+    Settings s = *settings_manager_current(settings_mgr);
+    s.integration_enabled = enabled;
+    str_copy(s.integration_account, sizeof(s.integration_account), account);
+    settings_manager_apply(settings_mgr, &s);
+    tick();
+}
+
+static int integration_client(void) {
+    int conn = next_conn++;
+    char line[400];
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_OPENED, conn, NULL };
+    snprintf(line, sizeof(line), "{\"id\":\"h\",\"op\":\"hello\",\"args\":{\"client\":\"corvus-studio\",\"protocol\":1,\"origin\":\"integration\",\"token\":\"%s\"}}", integration_token);
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_LINE, conn, str_dup(line) };
+    tick();
+    return conn;
+}
+
+/* The integration is bound to one account ("private", a closed one here) and sees nothing else; no personal agent sees that one. */
+static void test_integration_scope(AccountId work, AccountId closed) {
+    set_integration(1, "private");
+    CHECK(strlen(integration_token) >= 64, "the integration is switched on and has its token");
+    /* even with agent access on for the bound account, a personal agent does not see it */
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_ADMIN);
+
+    int personal = open_client();
+    cJSON *h = reply("h");
+    const cJSON *accounts = cJSON_GetObjectItemCaseSensitive(result(h), "accounts");
+    CHECK(ok(h) && cJSON_GetArraySize(accounts) == 2, "a personal agent still sees two accounts, not the integration's");
+    for (int i = 0; i < cJSON_GetArraySize(accounts); i++) {
+        const cJSON *label = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(accounts, i), "label");
+        CHECK(cJSON_IsString(label) && strcmp(label->valuestring, "private") != 0, "the integration's account is not among them");
+    }
+    cJSON_Delete(h);
+    clear_outbox();
+    char line[300];
+    snprintf(line, sizeof(line), "{\"id\":\"pa\",\"op\":\"list_chats\",\"args\":{\"account\":%d}}", closed);
+    say(personal, line);
+    cJSON *r = reply("pa");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "a personal agent naming the integration's account by id gets not_found");
+    cJSON_Delete(r);
+    say(personal, "{\"id\":\"pb\",\"op\":\"list_chats\",\"args\":{\"account\":\"private\"}}");
+    r = reply("pb");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and by label");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    int studio = integration_client();
+    h = reply("h");
+    accounts = cJSON_GetObjectItemCaseSensitive(result(h), "accounts");
+    CHECK(ok(h) && cJSON_GetArraySize(accounts) == 1, "the integration's hello lists one account");
+    const cJSON *label = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(accounts, 0), "label");
+    const cJSON *def = cJSON_GetObjectItemCaseSensitive(result(h), "default_account");
+    CHECK(cJSON_IsString(label) && !strcmp(label->valuestring, "private") && cJSON_IsNumber(def) && def->valueint == closed, "its own, which is also the default");
+    cJSON_Delete(h);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"la\",\"op\":\"list_accounts\"}");
+    r = reply("la");
+    CHECK(ok(r) && cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(result(r), "accounts")) == 1, "list_accounts gives that one only");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"lc\",\"op\":\"list_chats\"}");
+    r = reply("lc");
+    CHECK(ok(r) && chat_count(r) == 1, "list_chats with no account is the integration's account, with its one chat");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"rm\",\"op\":\"read_messages\",\"args\":{\"chat\":\"Boss\"}}");
+    r = reply("rm");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "a chat that exists only in another account is not found");
+    cJSON_Delete(r);
+    snprintf(line, sizeof(line), "{\"id\":\"rw\",\"op\":\"read_messages\",\"args\":{\"chat\":\"Boss\",\"account\":%d}}", work);
+    say(studio, line);
+    r = reply("rw");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "naming the work account for a read answers not_found");
+    cJSON_Delete(r);
+    snprintf(line, sizeof(line), "{\"id\":\"rf\",\"op\":\"list_chats\",\"args\":{\"account\":%d}}", ACCOUNT_ID_FIRST);
+    say(studio, line);
+    r = reply("rf");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and the first account too, by id");
+    cJSON_Delete(r);
+    say(studio, "{\"id\":\"rl\",\"op\":\"list_chats\",\"args\":{\"account\":\"work\"}}");
+    r = reply("rl");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found"), "and by label");
+    cJSON_Delete(r);
+    int before = worlds[1].texts;
+    snprintf(line, sizeof(line), "{\"id\":\"sw\",\"op\":\"send_message\",\"args\":{\"chat\":\"Boss\",\"text\":\"hello\",\"account\":%d}}", work);
+    say(studio, line);
+    r = reply("sw");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_found") && worlds[1].texts == before, "a write on another account answers not_found and sends nothing");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    /* events: the integration hears of its own account only, and nobody else hears of it */
+    say(studio, "{\"id\":\"sub\",\"op\":\"subscribe\",\"args\":{\"chats\":\"all\"}}");
+    say(personal, "{\"id\":\"sub2\",\"op\":\"subscribe\",\"args\":{\"chats\":\"all\"}}");
+    clear_outbox();
+    incoming(&worlds[1], "W77", BOSS, "for work only");
+    incoming(&worlds[0], "M77", MOM, "for main only");
+    incoming(&worlds[2], "S77", MOM, "for the studio");
+    tick();
+    usleep(1100 * 1000);
+    tick();
+    int studio_got_own = 0, studio_got_other = 0, personal_got_studio = 0, personal_got_other = 0;
+    for (int i = 0; i < outbox_count; i++) {
+        cJSON *o = cJSON_Parse(outbox[i]);
+        if (cJSON_GetObjectItemCaseSensitive(o, "evt") && account_id_of(o) != -1) {
+            int account = account_id_of(o);
+            if (outbox_conn[i] == studio) { if (account == closed) studio_got_own++; else studio_got_other++; }
+            if (outbox_conn[i] == personal) { if (account == closed) personal_got_studio++; else personal_got_other++; }
+        }
+        cJSON_Delete(o);
+    }
+    CHECK(studio_got_own >= 1, "the integration is told of a message to its own account");
+    CHECK(studio_got_other == 0, "and of nothing that happens in the work or the main account, messages and unread counts included");
+    CHECK(personal_got_other >= 2, "a personal agent still hears of the work and main accounts");
+    CHECK(personal_got_studio == 0, "and never of the integration's account");
+    clear_outbox();
+
+    set_integration(0, "");
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
+}
+
+/* The bound account is found by its label as the owner typed it: any case and stray spaces, never a prefix, never an empty label. */
+static int personal_sees_accounts(void) {
+    int personal = open_client();
+    cJSON *h = reply("h");
+    int n = ok(h) ? cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(result(h), "accounts")) : -1;
+    cJSON_Delete(h);
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_CLOSED, personal, NULL };
+    tick();
+    clear_outbox();
+    return n;
+}
+
+static void test_integration_binding(AccountId closed) {
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_ADMIN);
+    set_integration(1, "PRIVATE");
+    CHECK(personal_sees_accounts() == 2, "a setting in another case still binds the account, so a personal agent does not see it");
+    set_integration(1, "  private ");
+    CHECK(personal_sees_accounts() == 2, "and so do spaces around it");
+    CHECK(account_roster_manager_rename(roster, closed, "other") != 0, "the bound account cannot be renamed, so its label cannot drift out of the setting");
+    CHECK(personal_sees_accounts() == 2, "and it stays out of a personal agent's sight");
+    set_integration(1, "priv");
+    CHECK(personal_sees_accounts() == 3, "a prefix of the label binds nothing");
+    set_integration(1, "private2");
+    CHECK(personal_sees_accounts() == 3, "nor does a longer label");
+    set_integration(1, "");
+    CHECK(personal_sees_accounts() == 3 && !automation_manager_integration_enabled(automation), "an empty label binds nothing and the integration stays off");
+    set_integration(0, "");
+    account_roster_manager_set_agent_access(roster, closed, ACCOUNT_AGENT_OFF);
+}
+
+/* Unattended sends: text and links to a number that has written go out with no approval; everything else asks. */
+static void test_integration_send(AccountId closed) {
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    add_chat(w, "27820000077@s.whatsapp.net", "Quiet");       /* a chat nobody has written in */
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"u1\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"Thanks, we will reply tomorrow\"}}");
+    cJSON *r = reply("u1");
+    CHECK(ok(r) && w->texts == before + 1, "a text to a number that has written is sent at once");
+    CHECK(approval_queue_count(queue) == 0, "with no approval request");
+    cJSON_Delete(r);
+    AutomationEntry *rows = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 1, &rows, &n);
+    CHECK(n == 1 && rows[0].origin == CONTROL_ORIGIN_INTEGRATION && rows[0].outcome == AUTOMATION_OUTCOME_DONE && !strcmp(rows[0].op, "send_message"), "and logged done, origin integration");
+    free(rows);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u2\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"Your preview: https://example.com/p/1\"}}");
+    r = reply("u2");
+    CHECK(ok(r) && w->texts == before + 2 && approval_queue_count(queue) == 0, "a link goes out unattended too");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u3\",\"op\":\"send_message\",\"args\":{\"chat\":\"Quiet\",\"text\":\"hello?\"}}");
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a chat that never wrote to the account waits for you");
+    const ApprovalRequest *card = approval_queue_at(queue, 0);
+    CHECK(card && card->origin == CONTROL_ORIGIN_INTEGRATION && !strcmp(card->client, "corvus-studio") && card->account == closed && !strcmp(card->account_label, "private"),
+          "the approval card names the integration, its client and its account");
+    cJSON *waiting = event("approval");
+    CHECK(waiting != NULL, "and the integration is told it is waiting");
+    cJSON_Delete(waiting);
+    answer_first(0);
+    r = reply("u3");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "declined") && w->texts == before + 2, "when you decline, the integration is told declined and nothing is sent");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    /* nobody answers: after the window the integration is told timed_out, the card is withdrawn and nothing is sent */
+    say(studio, "{\"id\":\"u3t\",\"op\":\"send_message\",\"args\":{\"chat\":\"Quiet\",\"text\":\"anyone?\"}}");
+    CHECK(approval_queue_count(queue) == 1, "a send that asks waits for you");
+    clear_outbox();
+    control_writes_tick(server, clock_now_ms() + 6 * 60 * 1000);
+    r = reply("u3t");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "timed_out") && w->texts == before + 2 && approval_queue_count(queue) == 0,
+          "when nobody answers in time, the integration is told timed_out and nothing is sent");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"u4\",\"op\":\"send_message\",\"args\":{\"chat\":\"27829999999\",\"text\":\"hi\"}}");
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 2, "a number with no chat at all waits for you");
+    answer_first(0);
+    clear_outbox();
+
+    say(studio, "{\"id\":\"uf\",\"op\":\"send_file\",\"args\":{\"chat\":\"" MOM "\",\"path\":\"/etc/hosts\"}}");
+    r = reply("uf");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_allowed") && approval_queue_count(queue) == 0 && w->texts == before + 2, "a file is refused outright: it is never sent, asked or unattended");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    add_chat(w, "27829999999@s.whatsapp.net", "27829999999");
+    incoming(w, "N1", "27829999999@s.whatsapp.net", "hello, are you open?");
+    tick();
+    clear_outbox();
+    say(studio, "{\"id\":\"un\",\"op\":\"send_message\",\"args\":{\"chat\":\"27829999999@s.whatsapp.net\",\"text\":\"Yes, we are\"}}");
+    r = reply("un");
+    CHECK(ok(r) && approval_queue_count(queue) == 0 && w->texts == before + 3, "the same number, once it has written to the account, is answered unattended");
+    cJSON_Delete(r);
+    clear_outbox();
+
+    char big[5200];
+    memset(big, 'a', sizeof(big));
+    big[5000] = '\0';
+    char line[5600];
+    snprintf(line, sizeof(line), "{\"id\":\"u5\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"%s\"}}", big);
+    say(studio, line);
+    CHECK(approval_queue_count(queue) == 1 && w->texts == before + 3, "a 5000-byte text waits for you");
+    answer_first(0);
+    clear_outbox();
+
+    /* the caps: a limit of two a minute */
+    Settings s = *settings_manager_current(settings_mgr);
+    s.integration_per_minute = 2;
+    settings_manager_apply(settings_mgr, &s);
+    int sent_before_cap = w->texts;
+    int went = 0;
+    cJSON *last = NULL;
+    for (int k = 0; k < 4; k++) {
+        char id[8];
+        snprintf(id, sizeof(id), "c%d", k);
+        snprintf(line, sizeof(line), "{\"id\":\"%s\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"again\"}}", id);
+        say(studio, line);
+        cJSON_Delete(last);
+        last = reply(id);
+        if (ok(last)) went++;
+    }
+    CHECK(went == 2 && w->texts == sent_before_cap + 2, "with two a minute allowed, only two more go out");
+    CHECK(last && !ok(last) && !strcmp(error_code(last), "rate_limited") && cJSON_GetObjectItemCaseSensitive(
+          cJSON_GetObjectItemCaseSensitive(last, "error"), "retry_after") != NULL, "the next is rate_limited with a retry_after");
+    cJSON_Delete(last);
+    clear_outbox();
+    s.integration_per_minute = 10;
+    settings_manager_apply(settings_mgr, &s);
+
+    set_integration(0, "");
+}
+
+/* A send with a client_ref goes out once: a repeat gets the first id back, with duplicate:true, and sends nothing. */
+static void test_integration_client_ref(AccountId closed) {
+    (void)closed;
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"r1\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 1 is ready\",\"client_ref\":\"out-1\"}}");
+    cJSON *a = reply("r1");
+    cJSON *ida = a ? cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(a, "result"), "id") : NULL;
+    CHECK(ok(a) && w->texts == before + 1 && cJSON_IsString(ida), "a send with a client_ref goes out and returns its id");
+    char first[128] = "";
+    if (cJSON_IsString(ida)) str_copy(first, sizeof(first), ida->valuestring);
+    cJSON_Delete(a);
+    clear_outbox();
+    say(studio, "{\"id\":\"r2\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 1 is ready\",\"client_ref\":\"out-1\"}}");
+    cJSON *b = reply("r2");
+    cJSON *res = b ? cJSON_GetObjectItemCaseSensitive(b, "result") : NULL;
+    cJSON *idb = res ? cJSON_GetObjectItemCaseSensitive(res, "id") : NULL;
+    cJSON *dup = res ? cJSON_GetObjectItemCaseSensitive(res, "duplicate") : NULL;
+    CHECK(ok(b) && w->texts == before + 1, "the same client_ref sends nothing again");
+    CHECK(cJSON_IsString(idb) && !strcmp(idb->valuestring, first) && first[0], "and returns the first message's id");
+    CHECK(cJSON_IsTrue(dup), "marked duplicate:true");
+    cJSON_Delete(b);
+    clear_outbox();
+    say(studio, "{\"id\":\"r3\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"order 2 is ready\",\"client_ref\":\"out-2\"}}");
+    cJSON *c = reply("r3");
+    CHECK(ok(c) && w->texts == before + 2, "a new client_ref is sent");
+    cJSON_Delete(c);
+    clear_outbox();
+    char longref[100];
+    memset(longref, 'x', 65);
+    longref[65] = '\0';
+    char line[400];
+    snprintf(line, sizeof(line), "{\"id\":\"r4\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"hi\",\"client_ref\":\"%s\"}}", longref);
+    say(studio, line);
+    cJSON *d = reply("r4");
+    CHECK(d && !ok(d) && !strcmp(error_code(d), "bad_request") && w->texts == before + 2, "a client_ref over 64 bytes is refused");
+    cJSON_Delete(d);
+    clear_outbox();
+    say(studio, "{\"id\":\"r5\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"hi\",\"client_ref\":\"\"}}");
+    d = reply("r5");
+    CHECK(d && !ok(d) && !strcmp(error_code(d), "bad_request"), "and an empty one");
+    cJSON_Delete(d);
+    clear_outbox();
+    inbox[inbox_count++] = (ControlInbound){ CONTROL_INBOUND_CLOSED, studio, NULL };
+    tick();
+    set_integration(0, "");
+}
+
+/* The kill switch: turning the integration off drops its session, declines what it had waiting and removes its token. */
+static void test_integration_killswitch(void) {
+    set_integration(1, "private");
+    World *w = &worlds[2];
+    add_chat(w, "27820000088@s.whatsapp.net", "Silent");
+    tick();      /* nobody has written here: a send waits for you */
+    int studio = integration_client();
+    clear_outbox();
+    int before = w->texts;
+    say(studio, "{\"id\":\"k1\",\"op\":\"send_message\",\"args\":{\"chat\":\"27820000088@s.whatsapp.net\",\"text\":\"hello?\"}}");
+    CHECK(approval_queue_count(queue) == 1 && automation_manager_status(automation)->integration_sessions == 1, "a send waits for you and the integration is connected");
+    CHECK(strlen(integration_token) >= 64, "and its token exists");
+    clear_outbox();
+    set_integration(0, "");
+    cJSON *r = reply("k1");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "declined"), "switching it off declines the waiting request");
+    cJSON_Delete(r);
+    CHECK(approval_queue_count(queue) == 0 && w->texts == before, "its card is withdrawn and nothing was sent");
+    CHECK(automation_manager_status(automation)->integration_sessions == 0, "the session is dropped at once");
+    CHECK(integration_token[0] == '\0', "and the token is gone");
+    AutomationEntry *rows = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 3, &rows, &n);
+    int declined = 0;
+    for (int i = 0; i < n; i++) if (rows[i].origin == CONTROL_ORIGIN_INTEGRATION && rows[i].outcome == AUTOMATION_OUTCOME_DECLINED) declined++;
+    free(rows);
+    CHECK(declined == 1, "the declined request is logged");
+    clear_outbox();
+}
+
+/* One send from the integration: "ok", or the scope of the cap that refused it ("minute", "hour", "day"), or the error code. */
+static const char *integration_send(int conn, const char *id, char *out, size_t size) {
+    char line[300];
+    snprintf(line, sizeof(line), "{\"id\":\"%s\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"cap test\"}}", id);
+    say(conn, line);
+    cJSON *r = reply(id);
+    out[0] = '\0';
+    if (ok(r)) str_copy(out, size, "ok");
+    else if (r) {
+        const cJSON *scope = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "error"), "scope");
+        str_copy(out, size, cJSON_IsString(scope) ? scope->valuestring : error_code(r));
+        const cJSON *retry = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(r, "error"), "retry_after");
+        if (!cJSON_IsNumber(retry) && !strcmp(error_code(r), "rate_limited")) str_copy(out, size, "no retry_after");
+    }
+    cJSON_Delete(r);
+    clear_outbox();
+    return out;
+}
+
+/* Each cap refuses with its own scope, and a refusal never turns into a question for you. */
+static void test_integration_caps(void) {
+    char got[32];
+    set_integration(1, "private");
+    int studio = integration_client();
+    clear_outbox();
+    Settings s = *settings_manager_current(settings_mgr);
+
+    /* the minute: counted again from the log when switched on, so a limit of one is already used up */
+    s.integration_per_minute = 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "m1", got, sizeof(got)), "minute"), "a send past the minute cap answers rate_limited with scope minute");
+    CHECK(approval_queue_count(queue) == 0, "and asks nobody");
+
+    /* the hour */
+    s.integration_per_minute = 60;
+    s.integration_per_hour = 240;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    int64_t *times = malloc(sizeof(int64_t) * 6000);
+    int64_t now_s = (int64_t)time(NULL);
+    int sent = 0;
+    /* how many DONE sends the log holds in the last hour = what the caps start with */
+    int in_log = times ? test_log->times_since(test_log, CONTROL_ORIGIN_INTEGRATION, "corvus-studio", "send_message", AUTOMATION_OUTCOME_DONE, now_s - 3600, times, 6000) : 0;
+    free(times);
+    s.integration_per_hour = in_log + 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "h1", got, sizeof(got)), "ok"), "one more fits in the hour");
+    sent++;
+    CHECK(!strcmp(integration_send(studio, "h2", got, sizeof(got)), "hour") && approval_queue_count(queue) == 0, "the next answers scope hour, and asks nobody");
+
+    /* the day */
+    s.integration_per_hour = 240;
+    s.integration_per_day = in_log + sent + 1;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "private");
+    set_integration(1, "private");
+    studio = integration_client();
+    CHECK(!strcmp(integration_send(studio, "d1", got, sizeof(got)), "ok"), "one more fits in the day");
+    CHECK(!strcmp(integration_send(studio, "d2", got, sizeof(got)), "day") && approval_queue_count(queue) == 0, "the next answers scope day, and asks nobody");
+
+    s.integration_per_minute = 10;
+    s.integration_per_hour = 120;
+    s.integration_per_day = 800;
+    settings_manager_apply(settings_mgr, &s);
+    set_integration(0, "");
+}
+
 static void test_no_account_open(void) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(roster, all, ACCOUNT_MAX);
@@ -642,7 +1068,7 @@ int main(void) {
     IAccountStore *account_store = sqlite_account_store_create(db);
     IChatPrefsStore *prefs = sqlite_chat_prefs_store_create(db);
     shared_prefs = prefs;
-    AccountRosterManagerDeps roster_deps = { account_store, prefs };
+    AccountRosterManagerDeps roster_deps = { account_store, prefs, settings_manager_current(settings_mgr)->integration_account };
     roster = account_roster_manager_create(&roster_deps);
     AccountId work = ACCOUNT_ID_NONE, closed = ACCOUNT_ID_NONE;
     account_roster_manager_add(roster, "work", 1, &work);
@@ -661,7 +1087,8 @@ int main(void) {
     incoming(&worlds[1], "W1", MOM, "from work");
 
     IAutomationLog *log = sqlite_automation_log_create(db);
-    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL };
+    test_log = log;
+    AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens, sqlite_integration_sends_create(db) };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
     /* The server looks for its socket file now and then; an ordinary file stands in for it. */
@@ -684,6 +1111,12 @@ int main(void) {
     test_self_approval_is_per_account();
     test_events_say_whose(work, closed);
     test_transcripts_are_per_account(work);
+    test_integration_scope(work, closed);
+    test_integration_binding(closed);
+    test_integration_send(closed);
+    test_integration_client_ref(closed);
+    test_integration_killswitch();
+    test_integration_caps();
     test_no_account_open();
 
     control_server_destroy(server);

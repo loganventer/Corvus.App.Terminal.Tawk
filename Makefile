@@ -336,6 +336,34 @@ TESTS := $(BUILD)/tests/pty_idle_action_test $(BUILD)/tests/ncurses_mouse_queue_
          $(BUILD)/tests/private_password_change_test \
          $(BUILD)/tests/private_export_test
 
+# The integration account tests all link the same way as the ones above.
+INTEGRATION_TESTS := $(BUILD)/tests/integration_origin_test \
+                     $(BUILD)/tests/integration_settings_test \
+                     $(BUILD)/tests/integration_settings_guard_test \
+                     $(BUILD)/tests/integration_log_roundtrip_test \
+                     $(BUILD)/tests/integration_allowlist_test \
+                     $(BUILD)/tests/integration_content_test \
+                     $(BUILD)/tests/integration_first_contact_test \
+                     $(BUILD)/tests/window_counter_test \
+                     $(BUILD)/tests/integration_caps_test \
+                     $(BUILD)/tests/integration_policy_test \
+                     $(BUILD)/tests/integration_automation_policy_test \
+                     $(BUILD)/tests/identity_debouncer_test \
+                     $(BUILD)/tests/secure_compare_test \
+                     $(BUILD)/tests/integration_token_test \
+                     $(BUILD)/tests/integration_manager_test \
+                     $(BUILD)/tests/integration_never_cli_test \
+                     $(BUILD)/tests/message_received_count_test \
+                     $(BUILD)/tests/integration_caps_seed_test \
+                     $(BUILD)/tests/integration_client_ref_test \
+                     $(BUILD)/tests/integration_migration_test
+
+TESTS += $(INTEGRATION_TESTS)
+
+$(INTEGRATION_TESTS): $(BUILD)/tests/%: $(BUILD)/tests/%.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
+	$(call step,LD,$@)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
+
 # The tests run with HOME and the XDG folders inside build/, so the defaults
 # they use (media, logs, the control socket) never touch your own corvus/tawk.
 TEST_HOME := $(CURDIR)/$(BUILD)/test-home

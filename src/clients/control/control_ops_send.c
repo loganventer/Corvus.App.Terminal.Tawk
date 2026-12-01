@@ -61,9 +61,62 @@ static cJSON *do_send(ControlServer *s, const ControlPending *p, ControlFailure 
     LiveMessageRef sent[4];
     int n = messaging_manager_live_since(s->deps.messaging, before, sent, 4);
     for (int i = 0; i < n; i++) {
-        if (strcmp(sent[i].chat_jid, p->chat_jid) == 0) { cJSON_AddStringToObject(r, "id", sent[i].id); break; }
+        if (strcmp(sent[i].chat_jid, p->chat_jid) == 0) {
+            cJSON_AddStringToObject(r, "id", sent[i].id);
+            const char *ref = control_codec_string(p->args, "client_ref");
+            if (p->origin == CONTROL_ORIGIN_INTEGRATION && ref && *ref) {
+                automation_manager_integration_remember(s->deps.automation, ref, sent[i].id, (int64_t)time(NULL));
+            }
+            break;
+        }
     }
     return r;
+}
+
+#define CLIENT_REF_MAX 64
+
+/* The client_ref an integration sent, checked: 1 up to 64 bytes of printable text. NULL when there is none or it is
+ * not acceptable (then the request has been answered). *given tells whether one was sent at all. */
+static const char *checked_client_ref(ControlServer *s, ControlSession *session, const ControlRequest *req, int *given) {
+    *given = 0;
+    if (session->origin != CONTROL_ORIGIN_INTEGRATION) return NULL;
+    cJSON *node = req->args ? cJSON_GetObjectItemCaseSensitive(req->args, "client_ref") : NULL;
+    if (!node) return NULL;
+    *given = 1;
+    const char *ref = cJSON_IsString(node) ? node->valuestring : NULL;
+    size_t n = ref ? strlen(ref) : 0;
+    int ok = n > 0 && n <= CLIENT_REF_MAX;
+    for (size_t i = 0; ok && i < n; i++) ok = (unsigned char)ref[i] >= 0x20 && (unsigned char)ref[i] != 0x7f;
+    if (!ok) {
+        control_fail(s, session->conn, req->id, "bad_request", "\"client_ref\" must be 1 to 64 printable bytes");
+        return NULL;
+    }
+    return ref;
+}
+
+/* A repeat of a send already made, or one still waiting: answered here. Returns 1 when the request is dealt with. */
+static int repeated_send(ControlServer *s, ControlSession *session, const ControlRequest *req, const char *ref) {
+    for (int i = 0; i < s->pending_count; i++) {
+        const ControlPending *w = &s->pending[i];
+        const char *other = w->origin == CONTROL_ORIGIN_INTEGRATION ? control_codec_string(w->args, "client_ref") : NULL;
+        if (other && strcmp(other, ref) == 0) {
+            control_fail(s, session->conn, req->id, "bad_request", "A send with that client_ref is still waiting");
+            return 1;
+        }
+    }
+    char id[128] = "";
+    int found = automation_manager_integration_sent(s->deps.automation, ref, (int64_t)time(NULL), id, sizeof(id));
+    if (found < 0) {
+        control_fail(s, session->conn, req->id, "failed", "The earlier sends could not be checked, so nothing was sent");
+        return 1;
+    }
+    if (found == 0) return 0;
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddStringToObject(r, "id", id);
+    cJSON_AddBoolToObject(r, "duplicate", 1);
+    control_tag_account(s, r);
+    control_reply(s, session->conn, control_codec_ok(req->id, r));
+    return 1;
 }
 
 void control_op_send_message(ControlServer *s, ControlSession *session, const ControlRequest *req) {
@@ -72,10 +125,15 @@ void control_op_send_message(ControlServer *s, ControlSession *session, const Co
     if (resolve_recipient(s, session, req, jid, sizeof(jid), &new_chat) != 0) return;
     const char *text = checked_text(s, session, req);
     if (!text) return;
+    int ref_given = 0;
+    const char *ref = checked_client_ref(s, session, req, &ref_given);
+    if (ref_given && !ref) return;
+    if (ref && repeated_send(s, session, req, ref)) return;
     ControlPending p;
     control_pending_init(&p, req->id, "send_message", WRITE_KIND_SEND, do_send);
     str_copy(p.chat_jid, sizeof(p.chat_jid), jid);
     p.new_chat = new_chat;
+    if (ref) cJSON_AddStringToObject(p.args, "client_ref", ref);
     const char *reply_to = control_codec_string(req->args, "reply_to");
     if (reply_to && *reply_to) {
         Message answered;

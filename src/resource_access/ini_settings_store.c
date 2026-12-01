@@ -37,8 +37,10 @@ static int file_is_trusted(const char *path) {
     return (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
 }
 
-/* Keys whose values end up in exec(); ignored when the file is untrusted. */
+/* Keys whose values end up in exec(), and every key of the integration
+ * account; ignored when the file is untrusted. */
 static int field_executes(const SettingField *field) {
+    if (field->category == SETTING_CATEGORY_INTEGRATION) return 1;
     static const char *const KEYS[] = {
         "command", "image_viewer", "video_player", "node_binary", "sidecar_dir", NULL
     };

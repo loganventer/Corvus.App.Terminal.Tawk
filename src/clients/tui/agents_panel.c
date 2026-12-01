@@ -422,7 +422,7 @@ static void draw_queue(AgentsPanel *p, const AgentsPanelModel *m, UiRect list, U
     char head[600], place[200];
     request_place(r, place, sizeof(place));
     snprintf(head, sizeof(head), "%s %s" DOT "%s (%s)" DOT "wants to %s%s%s", approval_risk_mark(r->risk), approval_risk_label(r->risk),
-             r->client, r->origin == CONTROL_ORIGIN_MCP ? "acting for a model" : "your shell", r->action,
+             r->client, control_origin_phrase(r->origin), r->action,
              place[0] ? " in " : "", place);
     tui_text(detail.y, detail.x, detail.w, head, risk_attr(r->risk));
     UiRect body = { detail.y + 1, detail.x + 2, detail.h - 1, detail.w - 2 };
@@ -451,16 +451,16 @@ static void draw_agents(AgentsPanel *p, const AgentsPanelModel *m, UiRect list, 
         char since[32], line[640], who[64], label[128];
         clock_format_short(a->since, m->settings->use_24h_clock, since, sizeof(since));
         snprintf(line, sizeof(line), "%s %s %s %-18s since %-8s %4d requests  %d allowed for the session%s%s",
-                 a->origin == CONTROL_ORIGIN_MCP ? "\xF0\x9F\xA4\x96" : "\xE2\x8C\xA8",
+                 a->origin == CONTROL_ORIGIN_CLI ? "\xE2\x8C\xA8" : "\xF0\x9F\xA4\x96",
                  column(who, sizeof(who), a->client, 9), column(label, sizeof(label), a->label, 30),
-                 a->origin == CONTROL_ORIGIN_MCP ? "acting for a model" : "your shell", since, a->requests, a->allowances,
+                 control_origin_phrase(a->origin), since, a->requests, a->allowances,
                  a->paused ? "  PAUSED" : "", a->summariser ? "  \xE2\x98\x85 DEFAULT (writes TL;DR)" : "");
         tui_text(y, list.x, list.w, line, attr);
         if (y + 1 < list.y + list.h) {
             /* The agent's own words: a claim about what it is doing, not a fact. */
             char doing[200];
             snprintf(doing, sizeof(doing), "   %s", a->doing[0] ? a->doing :
-                     a->origin == CONTROL_ORIGIN_MCP ? "has not said what it is doing" : "a command you ran");
+                     a->origin == CONTROL_ORIGIN_CLI ? "a command you ran" : "has not said what it is doing");
             tui_text(y + 1, list.x, list.w, doing, i == p->selected[1] ? attr : base | ATTR_DIM);
         }
     }

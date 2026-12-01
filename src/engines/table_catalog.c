@@ -21,6 +21,7 @@ static const TableRule RULES[] = {
     { "scheduled_messages", TABLE_SCOPE_LEFT_BEHIND, NULL },
     { "automation_log",     TABLE_SCOPE_LEFT_BEHIND, NULL },
     { "lock_secret",        TABLE_SCOPE_LEFT_BEHIND, NULL },   /* the lock password belongs to this computer */
+    { "integration_sends",  TABLE_SCOPE_LEFT_BEHIND, NULL },   /* the integration belongs to this computer's designated account */
     { "accounts",           TABLE_SCOPE_GLOBAL,      NULL },
 };
 

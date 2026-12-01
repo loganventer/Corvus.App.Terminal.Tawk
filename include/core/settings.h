@@ -117,6 +117,14 @@ typedef struct Settings {
     int  owner_card_wait;             /* seconds a request waits in tawk first */
     char default_agent[64];           /* your default agent, by its label: the one tawk turns to by itself (it writes TL;DR summaries); empty: none chosen */
 
+    /* Integration: the one declared integration account (docs/adr/0001-integration-accounts.md).
+     * None of these can be changed over the control socket. */
+    int  integration_enabled;   /* the kill switch: off, the integration cannot connect and every session of it is cut */
+    char integration_account[32]; /* the label of the one account the integration may use; empty: none */
+    int  integration_per_minute;  /* unattended sends allowed a minute */
+    int  integration_per_hour;    /* an hour */
+    int  integration_per_day;     /* a day */
+
     /* Advanced */
     char backend[16];           /* whatsmeow (in-process) or baileys (node sidecar) */
     char data_dir[512];

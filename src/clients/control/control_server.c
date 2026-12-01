@@ -3,6 +3,7 @@
 #include "engines/played_time.h"
 #include "clients/control/control_op_entry.h"
 #include "engines/client_version.h"
+#include "engines/integration_op_allowlist.h"
 #include "utilities/app_info.h"
 #include "utilities/clock_util.h"
 #include "utilities/log.h"
@@ -17,6 +18,7 @@
 #define RETRY_LISTEN_MS  5000
 #define CHECK_MS         500
 #define PLAYED_AT_RECEIPTS 256
+#define INTEGRATION_CLIENT_NAME "corvus-studio"
 
 static const ControlOpEntry OPS[] = {
     { "list_chats",             control_op_list_chats, 1 },
@@ -84,6 +86,12 @@ static const ControlOpEntry OPS[] = {
     { "subscribe",              control_op_subscribe, 1 },
     { "unsubscribe",            control_op_unsubscribe, 0 },
 };
+
+int control_server_op_count(void) { return (int)(sizeof(OPS) / sizeof(OPS[0])); }
+
+const char *control_server_op_name(int index) {
+    return index >= 0 && index < control_server_op_count() ? OPS[index].name : NULL;
+}
 
 /* ---- shared helpers ----------------------------------------------------- */
 
@@ -218,6 +226,11 @@ void control_sender_name(ControlServer *s, const Message *m, char *out, unsigned
 /* ---- the handshake ------------------------------------------------------ */
 
 static void hello(ControlServer *s, ControlSession *session, const ControlRequest *req) {
+    /* One hello a connection: a second could swap the origin the first one was let in under. */
+    if (session->greeted) {
+        control_fail(s, session->conn, req->id, "bad_request", "This connection has already said hello");
+        return;
+    }
     const cJSON *protocol = cJSON_GetObjectItemCaseSensitive(req->args, "protocol");
     if (protocol && (!cJSON_IsNumber(protocol) || protocol->valueint != CONTROL_PROTOCOL)) {
         control_fail(s, session->conn, req->id, "protocol", "This tawk speaks control protocol 1");
@@ -226,11 +239,25 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
     const char *origin = control_codec_string(req->args, "origin");
     ControlOrigin parsed = CONTROL_ORIGIN_MCP;
     if (origin && control_origin_parse(origin, &parsed) != 0) {
-        control_fail(s, session->conn, req->id, "bad_request", "\"origin\" is mcp or cli");
+        control_fail(s, session->conn, req->id, "bad_request", "\"origin\" is mcp, cli or integration");
         return;
     }
     const char *client = control_codec_string(req->args, "client");
+    /* The integration origin is granted only by its own token, to the one declared client, and only while it is switched on
+     * (ADR 0001). Every refusal leaves the connection as it was: not greeted. */
+    if (origin && parsed == CONTROL_ORIGIN_INTEGRATION) {
+        if (!automation_manager_integration_enabled(s->deps.automation)) {
+            control_fail(s, session->conn, req->id, "not_allowed", "integration is off");
+            return;
+        }
+        if (!client || strcmp(client, INTEGRATION_CLIENT_NAME) != 0 ||
+            !automation_manager_integration_token_ok(s->deps.automation, control_codec_string(req->args, "token"))) {
+            control_fail(s, session->conn, req->id, "bad_token", "The integration token was missing or wrong");
+            return;
+        }
+    }
     session->origin = parsed;
+    s->view = control_view_of(parsed);
     str_copy(session->client, sizeof(session->client), client && *client ? client : control_origin_name(parsed));
     str_strip_controls(session->client);
     /* Several copies of one program may connect, one for each session of an agent: a label tells them apart. */
@@ -256,7 +283,7 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
     str_strip_controls(session->version);
     session->greeted = 1;
     s->changed = 1;
-    if (parsed == CONTROL_ORIGIN_MCP) {
+    if (parsed == CONTROL_ORIGIN_MCP || parsed == CONTROL_ORIGIN_INTEGRATION) {
         automation_manager_record(s->deps.automation, parsed, session->client, "hello", "", "", AUTOMATION_OUTCOME_CONNECTED);
     }
 
@@ -293,10 +320,12 @@ static void hello(ControlServer *s, ControlSession *session, const ControlReques
 static void handle_line(ControlServer *s, int conn, const char *line) {
     ControlSession *session = control_session_of(s, conn);
     if (!session) return;
+    s->view = control_view_of(session->origin);              /* what this client may reach, until the request is answered */
     ControlRequest req;
     if (control_codec_parse(line, &req) != 0) {
         control_fail(s, conn, req.id, "bad_request", "Each line must be a JSON object with a string \"id\" and \"op\"");
         control_request_dispose(&req);
+        s->view = CONTROL_VIEW_PERSONAL;
         return;
     }
     if (strcmp(req.op, "hello") == 0) {
@@ -308,7 +337,13 @@ static void handle_line(ControlServer *s, int conn, const char *line) {
         for (size_t i = 0; i < sizeof(OPS) / sizeof(OPS[0]) && !entry; i++) {
             if (strcmp(OPS[i].name, req.op) == 0) entry = &OPS[i];
         }
-        if (entry && control_request_account(s, session, &req) != 0) {
+        if (entry && session->origin == CONTROL_ORIGIN_INTEGRATION &&
+            (!integration_op_allowed(req.op) || !automation_manager_integration_enabled(s->deps.automation))) {
+            /* Before any handler runs: the integration may do twelve things, and nothing at all once it is switched off. */
+            const char *chat = control_codec_string(req.args, "chat");
+            automation_manager_record(s->deps.automation, session->origin, session->client, req.op, chat ? chat : "", "", AUTOMATION_OUTCOME_REFUSED);
+            control_fail(s, conn, req.id, "not_allowed", integration_op_allowed(req.op) ? "integration is off" : "The integration may not do that");
+        } else if (entry && control_request_account(s, session, &req) != 0) {
             /* answered: it named an account it may not use */
         } else if (entry) {
             session->requests++;
@@ -323,6 +358,7 @@ static void handle_line(ControlServer *s, int conn, const char *line) {
         }
     }
     control_request_dispose(&req);
+    s->view = CONTROL_VIEW_PERSONAL;
 }
 
 /* ---- connections -------------------------------------------------------- */
@@ -396,8 +432,11 @@ static void report_status(ControlServer *s) {
     for (int i = 0; i < s->session_count; i++) {
         const ControlSession *c = &s->sessions[i];
         if (!c->greeted) continue;
-        if (c->origin == CONTROL_ORIGIN_MCP) st.mcp_sessions++;
-        else st.cli_sessions++;
+        switch (c->origin) {
+            case CONTROL_ORIGIN_MCP:         st.mcp_sessions++; break;
+            case CONTROL_ORIGIN_CLI:         st.cli_sessions++; break;
+            case CONTROL_ORIGIN_INTEGRATION: st.integration_sessions++; break;
+        }
         if (st.session_count >= AUTOMATION_STATUS_SESSIONS) continue;
         AutomationSession *out = &st.sessions[st.session_count++];
         out->conn = c->conn;
@@ -438,12 +477,26 @@ static void obey(ControlServer *s) {
     }
 }
 
+/* The kill switch: while the integration is off, its waiting requests are declined and its sessions are cut at once. */
+static void cut_integration(ControlServer *s) {
+    if (automation_manager_integration_enabled(s->deps.automation)) return;
+    control_writes_decline_origin(s, CONTROL_ORIGIN_INTEGRATION);
+    for (int i = s->session_count - 1; i >= 0; i--) {
+        if (s->sessions[i].origin != CONTROL_ORIGIN_INTEGRATION) continue;
+        int conn = s->sessions[i].conn;
+        control_reply(s, conn, control_codec_event("bye", NULL));
+        s->deps.transport->close_conn(s->deps.transport, conn);
+        closed(s, conn);
+    }
+}
+
 int control_server_tick(ControlServer *s) {
     int64_t now = clock_now_ms();
     char frame_context[64];
     log_context_get(frame_context, sizeof(frame_context));  /* serving an account marks the log with it; put back at the end */
     s->changed = 0;
     follow_setting(s, now);
+    cut_integration(s);
     automation_manager_admin_wanted(s->deps.automation, control_any_admin(s));
     if (s->listening) automation_manager_tick(s->deps.automation);   /* the admin token follows the access levels */
     obey(s);

@@ -362,9 +362,16 @@ static const Migration MIGRATIONS[] = {
       "  salt BLOB NOT NULL,"
       "  iterations INTEGER NOT NULL,"
       "  hash BLOB NOT NULL);" },
+    { 29,
+      /* The integration's sends that carried a client reference: a second send with the same reference sends
+       * nothing and answers with the first message. Kept for 30 days. */
+      "CREATE TABLE integration_sends ("
+      "  client_ref TEXT PRIMARY KEY,"
+      "  message_id TEXT NOT NULL,"
+      "  at INTEGER NOT NULL DEFAULT 0);" },
 };
 
-#define LATEST_VERSION 28
+#define LATEST_VERSION 29
 
 static int user_version(sqlite3 *db) {
     sqlite3_stmt *st = NULL;

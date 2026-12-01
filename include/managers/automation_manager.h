@@ -19,6 +19,7 @@
 #include "core/self_approval_verdict.h"
 #include "core/setting_field.h"
 #include "core/write_kind.h"
+#include "engines/integration_caps.h"
 #include "managers/automation_manager_deps.h"
 
 /* The rules for programs that reach tawk through the control socket: which
@@ -72,6 +73,26 @@ int               automation_manager_setting_changeable(AutomationManager *mgr, 
 ApprovalRisk automation_manager_risk(AutomationManager *mgr, const char *op, WriteKind kind);
 /* How long a request of that risk waits for you before it is declined. */
 int64_t      automation_manager_answer_window_ms(AutomationManager *mgr, ApprovalRisk risk);
+
+/* The declared integration (ADR 0001). It is on only while the setting is on, and
+ * it can connect only with the token written for this run of tawk. */
+int               automation_manager_integration_enabled(AutomationManager *mgr);
+/* The label of the one account it may use; "" when none is set. */
+const char       *automation_manager_integration_account(AutomationManager *mgr);
+/* Whether `token` is the current integration token. False while the integration is off, for NULL and for "". */
+int               automation_manager_integration_token_ok(AutomationManager *mgr, const char *token);
+
+/* Takes one unattended send from the integration's three caps (per minute, hour and day, from the
+ * settings) or none. On refusal returns 0, names the window and gives the seconds to wait. */
+int               automation_manager_integration_take(AutomationManager *mgr, int64_t now_ms, IntegrationCapScope *scope, int *retry_after_s);
+/* Counts a send made earlier (found in the log) against the caps. Oldest first, before the first take. */
+void              automation_manager_integration_seed(AutomationManager *mgr, int64_t at_ms, int64_t now_ms);
+
+/* A send the integration made earlier with this client_ref, within the last 30 days: 1 and its message id in `id`, 0 for none.
+ * An unreadable store counts as "found nothing" only when it is absent; a failing one answers -1 and the caller refuses. */
+int               automation_manager_integration_sent(AutomationManager *mgr, const char *client_ref, int64_t now_s, char *id, unsigned long size);
+/* Remembers the send made with this client_ref. */
+void              automation_manager_integration_remember(AutomationManager *mgr, const char *client_ref, const char *message_id, int64_t now_s);
 
 /* Keeps the admin token in step with the settings: a fresh one is written
  * when access becomes admin (and each time tawk starts), and it is removed

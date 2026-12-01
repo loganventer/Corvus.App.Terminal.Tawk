@@ -7,4 +7,7 @@
  * (see control_socket_path). */
 void admin_token_path(char *out, size_t size);
 
+/* Where the integration's token is kept: integration.token beside the control socket. */
+void integration_token_path(char *out, size_t size);
+
 #endif

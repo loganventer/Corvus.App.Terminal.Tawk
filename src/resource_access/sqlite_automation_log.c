@@ -28,7 +28,8 @@ static int log_append(IAutomationLog *self, const AutomationEntry *e) {
     int rc = sqlite3_step(st) == SQLITE_DONE ? 0 : -1;
     sqlite3_finalize(st);
     if (rc == 0 && sqlite3_last_insert_rowid(db_of(self)) % 100 == 0) {
-        sqlite3_exec(db_of(self), "DELETE FROM automation_log WHERE id <= (SELECT max(id) FROM automation_log) - " KEEP_SQL, NULL, NULL, NULL);
+        sqlite3_exec(db_of(self), "DELETE FROM automation_log WHERE id <= (SELECT max(id) FROM automation_log) - " KEEP_SQL
+            " AND NOT (origin = 'integration' AND op = 'send_message' AND at >= CAST(strftime('%s','now') AS INTEGER) - 172800)", NULL, NULL, NULL);
     }
     return rc;
 }
@@ -63,6 +64,24 @@ static int log_recent(IAutomationLog *self, int limit, AutomationEntry **out, in
     return 0;
 }
 
+static int log_times_since(IAutomationLog *self, ControlOrigin origin, const char *client, const char *op,
+                           AutomationOutcome outcome, int64_t since, int64_t *times, int max) {
+    if (max <= 0) return 0;
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT at FROM automation_log WHERE origin = ? AND client = ? AND op = ? AND outcome = ? AND at >= ? ORDER BY id ASC LIMIT ?";
+    if (sqlite3_prepare_v2(db_of(self), sql, -1, &st, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_text(st, 1, control_origin_name(origin), -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 2, client, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, op, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, automation_outcome_name(outcome), -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 5, since);
+    sqlite3_bind_int(st, 6, max);
+    int n = 0;
+    while (n < max && sqlite3_step(st) == SQLITE_ROW) times[n++] = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return n;
+}
+
 static void log_destroy(IAutomationLog *self) { free(self); }
 
 IAutomationLog *sqlite_automation_log_create(sqlite3 *db) {
@@ -71,6 +90,7 @@ IAutomationLog *sqlite_automation_log_create(sqlite3 *db) {
     log->ctx = db;
     log->append = log_append;
     log->recent = log_recent;
+    log->times_since = log_times_since;
     log->destroy = log_destroy;
     return log;
 }

@@ -83,6 +83,7 @@
 #include "resource_access/sqlite_chat_prefs_store.h"
 #include "resource_access/file_admin_token_store.h"
 #include "resource_access/sqlite_automation_log.h"
+#include "resource_access/sqlite_integration_sends.h"
 #include "resource_access/sqlite_chat_store.h"
 #include "resource_access/sqlite_contact_store.h"
 #include "resource_access/sqlite_database.h"
@@ -531,7 +532,7 @@ int main(int argc, char **argv) {
         return migrate_rc;
     }
     IChatPrefsStore *chat_prefs = sqlite_chat_prefs_store_create(db);
-    AccountRosterManagerDeps roster_deps = { account_store, chat_prefs };
+    AccountRosterManagerDeps roster_deps = { account_store, chat_prefs, s->integration_account };
     AccountRosterManager *roster = account_roster_manager_create(&roster_deps);
     IChatExporter *exporter = text_chat_exporter_create();
 
@@ -585,7 +586,11 @@ int main(int argc, char **argv) {
     char admin_token_file[600];
     admin_token_path(admin_token_file, sizeof(admin_token_file));
     IAdminTokenStore *admin_tokens = file_admin_token_store_create(admin_token_file);
-    AutomationManagerDeps automation_deps = { automation_log, s, admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs) };
+    char integration_token_file[600];
+    integration_token_path(integration_token_file, sizeof(integration_token_file));
+    IAdminTokenStore *integration_tokens = file_admin_token_store_create(integration_token_file);
+    AutomationManagerDeps automation_deps = { automation_log, s, admin_tokens, sqlite_chat_prefs_store_agents(chat_prefs), integration_tokens,
+                                              sqlite_integration_sends_create(db) };
     AutomationManager *automation = automation_manager_create(&automation_deps);
     ILabelStore *label_store = sqlite_label_store_create(db);
     LabelManager *labels = label_store ? label_manager_create(label_store) : NULL;
@@ -655,6 +660,7 @@ int main(int argc, char **argv) {
     approval_queue_destroy(approvals);
     automation_manager_destroy(automation);
     if (admin_tokens) admin_tokens->destroy(admin_tokens);
+    if (integration_tokens) integration_tokens->destroy(integration_tokens);
     if (automation_log) automation_log->destroy(automation_log);
     media_manager_destroy(media);
     account_host_destroy(host);

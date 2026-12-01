@@ -8,6 +8,7 @@
 typedef struct AccountRosterManagerDeps {
     IAccountStore   *accounts;
     IChatPrefsStore *prefs;
+    const char      *bound_label;   /* the label the integration is bound to (the setting itself); that account cannot be renamed or removed; may be NULL */
 } AccountRosterManagerDeps;
 
 #endif

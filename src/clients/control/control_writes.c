@@ -5,6 +5,9 @@
 #include "control_server_state.h"
 #include "engines/ai_disclaimer.h"
 #include "engines/chat_agent_rules.h"
+#include "engines/integration_content_rule.h"
+#include "engines/integration_first_contact_rule.h"
+#include "engines/integration_policy.h"
 #include "utilities/clock_util.h"
 #include "utilities/str_util.h"
 
@@ -35,7 +38,12 @@ static void allowance_key(const ControlPending *p, char *out, size_t size) {
 static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome done) {
     ControlFailure failure = { "failed", "" };
     /* It may have waited while other requests were served: back to the account it was asked of. */
-    if (p->account != ACCOUNT_ID_NONE && control_serve_account(s, p->account) != 0) {
+    const ControlView saved_view = s->view;
+    s->view = control_view_of(p->origin);
+    if (p->origin == CONTROL_ORIGIN_INTEGRATION && !automation_manager_integration_enabled(s->deps.automation)) {
+        failure.code = "not_allowed";                      /* switched off while it waited: nothing goes out, nothing is retried */
+        str_copy(failure.why, sizeof(failure.why), "integration is off");
+    } else if (p->account != ACCOUNT_ID_NONE && control_serve_account(s, p->account) != 0) {
         failure.code = "not_allowed";
         str_copy(failure.why, sizeof(failure.why), "That account is no longer open to agents");
     } else if (p->needs_connection && !control_connected(s)) {
@@ -49,6 +57,7 @@ static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome 
     if (!r) {
         record(s, p, AUTOMATION_OUTCOME_FAILED);
         control_fail(s, p->conn, p->request_id, failure.code ? failure.code : "failed", failure.why[0] ? failure.why : "It could not be done");
+        s->view = saved_view;
         return;
     }
     if (p->edited || p->disclaimed) {
@@ -59,6 +68,7 @@ static void finish(ControlServer *s, const ControlPending *p, AutomationOutcome 
     record(s, p, done);
     control_tag_account(s, r);
     control_reply(s, p->conn, control_codec_ok(p->request_id, r));
+    s->view = saved_view;
 }
 
 /* Carries a write out, first adding the AI disclaimer under its words where the settings ask for one.
@@ -167,6 +177,46 @@ static void hold(ControlServer *s, ControlPending *p) {
     control_reply(s, p->conn, control_codec_ok(p->request_id, r));
 }
 
+/* What the integration may do with this write, by integration_policy_decide, with the facts about the chat from the
+ * stores. Returns 1 when the write was dealt with here (sent, refused or asked), 0 when it is not the integration's. */
+static int integration_write(ControlServer *s, ControlSession *session, ControlPending *p) {
+    if (session->origin != CONTROL_ORIGIN_INTEGRATION) return 0;
+    int is_send = strcmp(p->op, "send_message") == 0;
+    int is_read_mark = strcmp(p->op, "mark_read") == 0;      /* a read mark says nothing to anyone and sends no words */
+    IntegrationContentVerdict content = is_read_mark ? INTEGRATION_CONTENT_UNATTENDED : integration_content_check(p->op, p->text, NULL);
+    const Chat *chat = p->chat_jid[0] ? control_visible_chat(s, p->chat_jid) : NULL;
+    IntegrationContactFacts facts = { chat != NULL, chat ? messaging_manager_received_count(s->deps.messaging, p->chat_jid) : -1, p->new_chat };
+    IntegrationContactVerdict contact = is_read_mark ? INTEGRATION_CONTACT_UNATTENDED : integration_first_contact_check(&facts);
+    int bound = s->account != ACCOUNT_ID_NONE && s->account == control_integration_account(s);
+    IntegrationDecision d = integration_policy_decide(control_settings(s), p->op, bound, content, contact);
+    if (d.verdict == INTEGRATION_VERDICT_REFUSE || (!is_send && !is_read_mark)) {
+        record(s, p, AUTOMATION_OUTCOME_REFUSED);
+        control_fail(s, p->conn, p->request_id, "not_allowed", d.reason);
+        control_pending_dispose(p);
+        return 1;
+    }
+    if (d.verdict == INTEGRATION_VERDICT_ASK) {
+        ask(s, p);                                         /* waits for you in the Agentic tab, as any other send does */
+        return 1;
+    }
+    if (is_send) {
+        IntegrationCapScope scope = INTEGRATION_CAP_NONE;
+        int retry = 0;
+        if (!automation_manager_integration_take(s->deps.automation, clock_now_ms(), &scope, &retry)) {
+            record(s, p, AUTOMATION_OUTCOME_RATE_LIMITED);
+            cJSON *extra = cJSON_CreateObject();
+            cJSON_AddNumberToObject(extra, "retry_after", retry);
+            cJSON_AddStringToObject(extra, "scope", integration_cap_scope_name(scope));
+            control_reply(s, p->conn, control_codec_error(p->request_id, "rate_limited", "The integration's sending cap is reached", extra));
+            control_pending_dispose(p);
+            return 1;
+        }
+    }
+    carry_out(s, p, AUTOMATION_OUTCOME_DONE);
+    control_pending_dispose(p);
+    return 1;
+}
+
 void control_write(ControlServer *s, ControlSession *session, ControlPending *p) {
     p->conn = session->conn;
     p->origin = session->origin;
@@ -190,6 +240,7 @@ void control_write(ControlServer *s, ControlSession *session, ControlPending *p)
         control_pending_dispose(p);
         return;
     }
+    if (integration_write(s, session, p)) return;
     int retry = 0;
     char key[CONTROL_ALLOWANCE_KEY_SIZE];
     allowance_key(p, key, sizeof(key));
@@ -412,6 +463,20 @@ void control_writes_tick(ControlServer *s, int64_t now_ms) {
     }
     for (int i = s->confirmation_count - 1; i >= 0; i--) {
         if (now_ms > s->confirmations[i].expires_ms) drop_confirmation(s, i, 1);
+    }
+}
+
+void control_writes_decline_origin(ControlServer *s, ControlOrigin origin) {
+    for (int i = s->pending_count - 1; i >= 0; i--) {
+        ControlPending *p = &s->pending[i];
+        if (p->origin != origin) continue;
+        if (s->deps.approvals) s->deps.approvals->withdraw(s->deps.approvals, p->approval_id);
+        record(s, p, AUTOMATION_OUTCOME_DECLINED);
+        control_fail(s, p->conn, p->request_id, "declined", "The integration was switched off");
+        remove_pending(s, i);
+    }
+    for (int i = s->confirmation_count - 1; i >= 0; i--) {
+        if (s->confirmations[i].pending.origin == origin) drop_confirmation(s, i, 1);
     }
 }
 

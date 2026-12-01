@@ -27,6 +27,7 @@ static void snapshot(ControlServer *s, ControlSession *session) {
     int accounts = control_account_count(s);
     for (int a = 0; a < accounts; a++) {
         if (control_serve_account(s, control_account_at(s, a)) != 0) continue;
+        if (!control_session_sees_account(s, session)) continue;      /* not an account this session may know of */
         int n = 0;
         const Chat *all = messaging_manager_chats(s->deps.messaging, &n);
         if (n == 0) continue;
@@ -89,7 +90,7 @@ static void send_message(ControlServer *s, const LiveMessageRef *ref) {
     int loaded = 0;
     for (int i = 0; i < s->session_count; i++) {
         ControlSession *session = &s->sessions[i];
-        if (!session->greeted || !control_session_follows(session, ref->chat_jid)) continue;
+        if (!session->greeted || !control_session_follows(session, ref->chat_jid) || !control_session_sees_account(s, session)) continue;
         if (!loaded) {
             if (messaging_manager_get(s->deps.messaging, ref->id, &msg) != 0) return;
             loaded = 1;
@@ -144,7 +145,7 @@ static void send_activity(ControlServer *s, const LiveMessageRef *ref) {
     }
     for (int i = 0; i < s->session_count; i++) {
         ControlSession *session = &s->sessions[i];
-        if (!session->greeted || !control_session_follows(session, ref->chat_jid)) continue;
+        if (!session->greeted || !control_session_follows(session, ref->chat_jid) || !control_session_sees_account(s, session)) continue;
         if (!automation_manager_pushes_event(s->deps.automation, session->origin, ref->kind)) continue;
         cJSON *evt = cJSON_CreateObject();
         cJSON *c = cJSON_AddObjectToObject(evt, "chat");
@@ -180,6 +181,7 @@ static void send_activity(ControlServer *s, const LiveMessageRef *ref) {
 /* Tells a session about unread counts that changed in the account being served.
  * Returns 1 when it met a chat the session had not seen, and the watches are stale. */
 static int send_unread_changes(ControlServer *s, ControlSession *session) {
+    if (!control_session_sees_account(s, session)) return 0;
     int n = 0;
     const Chat *all = messaging_manager_chats(s->deps.messaging, &n);
     for (int i = 0; i < n; i++) {
@@ -238,13 +240,15 @@ static void push_live(ControlServer *s) {
 }
 
 void control_live_tick(ControlServer *s, int check_unread) {
-    /* Every account agents may use is looked at in turn, each served while it is. */
+    /* Every account agents may use is looked at in turn, each served while it is. Each session is told only of
+     * the accounts it may see, which the sending code decides. */
+    s->view = CONTROL_VIEW_ALL;
     int accounts = control_account_count(s);
     for (int a = 0; a < accounts; a++) {
         if (control_serve_account(s, control_account_at(s, a)) != 0) continue;
         push_live(s);
     }
-    if (!check_unread) return;
+    if (!check_unread) { s->view = CONTROL_VIEW_PERSONAL; return; }
     for (int i = 0; i < s->session_count; i++) {
         ControlSession *session = &s->sessions[i];
         if (!session->greeted || !session->subscribed) continue;
@@ -255,4 +259,5 @@ void control_live_tick(ControlServer *s, int check_unread) {
         }
         if (stale) snapshot(s, session);                    /* a chat it had not seen: start over */
     }
+    s->view = CONTROL_VIEW_PERSONAL;
 }

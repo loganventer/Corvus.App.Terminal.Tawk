@@ -1,9 +1,11 @@
 #include "managers/automation_manager.h"
+#include "utilities/secure_compare.h"
 #include "engines/automation_policy.h"
 #include "engines/chat_agent_rules.h"
 #include "engines/chat_reference_resolver.h"
 #include "engines/confirmation_token.h"
 #include "engines/hourly_quota.h"
+#include "engines/integration_caps.h"
 #include "engines/rate_limiter.h"
 #include "engines/recipient_resolver.h"
 #include "utilities/log.h"
@@ -35,6 +37,10 @@ struct AutomationManager {
     AutomationCommand     commands[MAX_COMMANDS];
     int                   command_count;
     HourlyQuota           self_approvals;
+    char                  integration_token[ADMIN_TOKEN_SIZE];   /* "" while the integration is off */
+    IntegrationCaps       integration_caps;
+    int                   integration_seeded;                     /* the caps were counted from the log since it was switched on */
+    int                   integration_swept;                      /* a token left by a crash was removed once at start */
     char                  admin_token[ADMIN_TOKEN_SIZE];   /* "" while access is not admin */
     char                  notices[MAX_NOTICES][256];
     int                   notice_count;
@@ -70,6 +76,7 @@ AutomationManager *automation_manager_create(const AutomationManagerDeps *deps) 
     m->admin_wanted = -1;                                   /* not said: the setting decides */
     rate_limiter_init(&m->writes);
     hourly_quota_init(&m->self_approvals);
+    integration_caps_init(&m->integration_caps);
     return m;
 }
 
@@ -78,9 +85,15 @@ static void drop_admin_token(AutomationManager *m) {
     memset(m->admin_token, 0, sizeof(m->admin_token));
 }
 
+static void drop_integration_token(AutomationManager *m) {
+    if (m->deps.integration_tokens) m->deps.integration_tokens->remove(m->deps.integration_tokens);
+    memset(m->integration_token, 0, sizeof(m->integration_token));
+}
+
 void automation_manager_destroy(AutomationManager *m) {
     if (!m) return;
     drop_admin_token(m);                                    /* the token is good for one run of tawk only */
+    drop_integration_token(m);                              /* and so is the integration's */
     free(m);
 }
 
@@ -109,7 +122,7 @@ int automation_manager_set_chat_rule(AutomationManager *m, const char *jid, Chat
 }
 
 int automation_manager_masks(AutomationManager *m, ControlOrigin origin) {
-    return origin == CONTROL_ORIGIN_MCP && m->deps.settings->automation_mask_codes;
+    return (origin == CONTROL_ORIGIN_MCP || origin == CONTROL_ORIGIN_INTEGRATION) && m->deps.settings->automation_mask_codes;
 }
 
 int automation_manager_chat_allowed(AutomationManager *m, const Chat *chat) {
@@ -199,7 +212,82 @@ AutomationVerdict automation_manager_check_write(AutomationManager *m, ControlOr
     return verdict;
 }
 
+int automation_manager_integration_enabled(AutomationManager *m) {
+    return m->deps.settings->integration_enabled && m->deps.settings->integration_account[0];
+}
+
+const char *automation_manager_integration_account(AutomationManager *m) { return m->deps.settings->integration_account; }
+
+int automation_manager_integration_token_ok(AutomationManager *m, const char *token) {
+    if (!automation_manager_integration_enabled(m) || !m->integration_token[0]) return 0;
+    return secure_compare(m->integration_token, token);
+}
+
+static IntegrationLimits integration_limits(AutomationManager *m) {
+    const Settings *s = m->deps.settings;
+    IntegrationLimits l = { s->integration_per_minute, s->integration_per_hour, s->integration_per_day };
+    return l;
+}
+
+int automation_manager_integration_take(AutomationManager *m, int64_t now_ms, IntegrationCapScope *scope, int *retry_after_s) {
+    IntegrationLimits l = integration_limits(m);
+    return integration_caps_take(&m->integration_caps, &l, now_ms, scope, retry_after_s);
+}
+
+void automation_manager_integration_seed(AutomationManager *m, int64_t at_ms, int64_t now_ms) {
+    IntegrationLimits l = integration_limits(m);
+    integration_caps_seed(&m->integration_caps, &l, at_ms, now_ms);
+}
+
+#define CLIENT_REF_KEEP_S (30 * 86400)
+
+int automation_manager_integration_sent(AutomationManager *m, const char *client_ref, int64_t now_s, char *id, unsigned long size) {
+    if (!m->deps.integration_sends) return 0;
+    return m->deps.integration_sends->find(m->deps.integration_sends, client_ref, now_s - CLIENT_REF_KEEP_S, id, size);
+}
+
+void automation_manager_integration_remember(AutomationManager *m, const char *client_ref, const char *message_id, int64_t now_s) {
+    if (m->deps.integration_sends) m->deps.integration_sends->remember(m->deps.integration_sends, client_ref, message_id, now_s);
+}
+
+/* The integration's token follows its switch: a new one while it is on (and each time tawk starts), none while it is off. */
+#define INTEGRATION_SEED_MAX 6000
+
+/* A restart must not reset the caps: the sends of the last day are counted again from the log. */
+static void seed_integration_caps(AutomationManager *m) {
+    integration_caps_init(&m->integration_caps);
+    m->integration_seeded = 1;
+    if (!m->deps.log || !m->deps.log->times_since) return;
+    int64_t *times = malloc(sizeof(*times) * INTEGRATION_SEED_MAX);
+    if (!times) return;
+    int64_t now_s = (int64_t)time(NULL);
+    int n = m->deps.log->times_since(m->deps.log, CONTROL_ORIGIN_INTEGRATION, "corvus-studio", "send_message", AUTOMATION_OUTCOME_DONE,
+                                     now_s - 86400, times, INTEGRATION_SEED_MAX);
+    for (int i = 0; i < n; i++) automation_manager_integration_seed(m, times[i] * 1000, now_s * 1000);
+    free(times);
+}
+
+static void tick_integration(AutomationManager *m) {
+    if (!automation_manager_integration_enabled(m)) m->integration_seeded = 0;
+    else if (!m->integration_seeded) seed_integration_caps(m);
+    if (!automation_manager_integration_enabled(m) || !m->deps.integration_tokens) {
+        if (m->integration_token[0] || !m->integration_swept) drop_integration_token(m);
+        m->integration_swept = 1;
+        return;
+    }
+    m->integration_swept = 1;
+    if (m->integration_token[0]) return;
+    char a[33], b[33];
+    if (confirmation_token_generate(a, sizeof(a)) != 0 || confirmation_token_generate(b, sizeof(b)) != 0) return;
+    char token[ADMIN_TOKEN_SIZE];
+    snprintf(token, sizeof(token), "%s%s", a, b);
+    if (m->deps.integration_tokens->save(m->deps.integration_tokens, token) != 0) return;   /* tried again on the next tick */
+    str_copy(m->integration_token, sizeof(m->integration_token), token);
+    LOG_INFO("automation: the integration is on; a new integration token was written");
+}
+
 void automation_manager_tick(AutomationManager *m) {
+    tick_integration(m);
     int wanted = m->admin_wanted >= 0 ? m->admin_wanted : strcmp(m->deps.settings->automation_access, "admin") == 0;
     int admin = wanted && m->deps.admin_tokens != NULL;
     if (!admin) {
@@ -216,19 +304,11 @@ void automation_manager_tick(AutomationManager *m) {
     LOG_INFO("automation: access is admin; a new admin token was written");
 }
 
-/* Compares every byte whatever they are, so the time taken says nothing about where they differ. */
-static int same_token(const char *have, const char *shown) {
-    size_t n = strlen(have), k = shown ? strlen(shown) : 0;
-    unsigned char diff = (unsigned char)(n != k);
-    for (size_t i = 0; i < n; i++) diff |= (unsigned char)(have[i] ^ (i < k ? shown[i] : 0));
-    return n > 0 && diff == 0;
-}
-
 SelfApprovalVerdict automation_manager_self_approve(AutomationManager *m, const char *op, const Chat *chat,
                                                     const char *token, int64_t now_ms, int *retry_after_s) {
     SelfApprovalVerdict verdict = automation_policy_self_approval(eff(m), op, chat);
     if (verdict == SELF_APPROVAL_OFF) return verdict;
-    if (!same_token(m->admin_token, token)) return SELF_APPROVAL_BAD_TOKEN;
+    if (!secure_compare(m->admin_token, token)) return SELF_APPROVAL_BAD_TOKEN;
     if (verdict != SELF_APPROVAL_ALLOW) return verdict;
     if (!hourly_quota_take(&m->self_approvals, eff(m)->automation_self_per_hour, now_ms, retry_after_s)) return SELF_APPROVAL_RATE_LIMITED;
     return SELF_APPROVAL_ALLOW;

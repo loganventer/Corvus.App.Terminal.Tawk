@@ -57,7 +57,7 @@ static void rules(sqlite3 *db) {
     IChatPrefsStore *prefs = sqlite_chat_prefs_store_create(db);
     Settings settings;
     settings_set_defaults(&settings);
-    AutomationManagerDeps deps = { NULL, &settings, NULL, sqlite_chat_prefs_store_agents(prefs) };
+    AutomationManagerDeps deps = { NULL, &settings, NULL, sqlite_chat_prefs_store_agents(prefs), NULL, NULL };
     AutomationManager *mgr = automation_manager_create(&deps);
     const char *mom = "27820000001@s.whatsapp.net", *work = "27820000002@s.whatsapp.net";
     CHECK(automation_manager_chat_rule(mgr, mom) == CHAT_AGENT_FOLLOW, "a chat starts with no rule of its own");

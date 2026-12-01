@@ -25,6 +25,8 @@ typedef struct IMessageStore {
     int  (*search)(struct IMessageStore *self, const char *query, int limit, Message **out, int *count);
     /* Moves every message of chat or sender `from` to `to` (alias merge). */
     int  (*reassign_jid)(struct IMessageStore *self, const char *from, const char *to);
+    /* How many messages of a chat came from someone else (not sent by you); -1 when it cannot be counted. */
+    int  (*received_count)(struct IMessageStore *self, const char *jid);
     void (*destroy)(struct IMessageStore *self);
 } IMessageStore;
 
