@@ -4,6 +4,12 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.38.1 (2026-12-09)
+
+WhatsApp no longer warns that tawk's connection is out of date.
+
+- **WhatsApp library updated**: tawk now connects with the current WhatsApp web version, so the "browser is deprecated, please upgrade" warning stops. Blocking and unblocking contacts keeps working with the library's new block list format.
+
 ## 0.38.0 (2026-12-01)
 
 Requests waiting for you can be answered from your phone, and an integration account can be declared.

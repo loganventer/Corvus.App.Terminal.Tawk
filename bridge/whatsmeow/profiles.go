@@ -160,8 +160,8 @@ func (s *Session) block(cmd Command) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	if list, err := s.client.UpdateBlocklist(ctx, jid, action); err == nil && list != nil {
-		s.emitBlocklist(list.JIDs)
+	if list, err := s.client.UpdateBlocklist(ctx, jid, action, ""); err == nil && list != nil {
+		s.emitBlocklist(blockedJIDs(list))
 	}
 }
 
@@ -172,9 +172,22 @@ func (s *Session) publishBlocklist() {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	if list, err := s.client.GetBlocklist(ctx); err == nil && list != nil {
-		s.emitBlocklist(list.JIDs)
+	if list, err := s.client.GetBlocklist(ctx, ""); err == nil && list != nil {
+		s.emitBlocklist(blockedJIDs(list))
 	}
+}
+
+// blockedJIDs gives one JID per blocked contact, the phone-number JID when WhatsApp sent one.
+func blockedJIDs(list *types.Blocklist) []types.JID {
+	out := make([]types.JID, 0, len(list.Items))
+	for _, item := range list.Items {
+		if !item.PN.IsEmpty() {
+			out = append(out, item.PN)
+		} else {
+			out = append(out, item.LID)
+		}
+	}
+	return out
 }
 
 func (s *Session) emitBlocklist(jids []types.JID) {
