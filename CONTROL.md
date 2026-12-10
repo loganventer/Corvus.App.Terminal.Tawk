@@ -420,7 +420,7 @@ Statuses:
 | Operation | Arguments | Result |
 | --- | --- | --- |
 | `status_viewers` | `status_id` (one of yours) | `{"viewers":[{"jid","name","ts","liked"}]}`; a read, needs only `read` |
-| `post_status` | `kind` (`text`, `photo`, `video`, `link`), `text` (the words or caption), `file` (a photo or video on this computer), `background` (a colour name from `list_backgrounds`, text and link only) | `{"state":"posting"}`; tawk shows when it is posted. Needs the whatsmeow backend |
+| `post_status` | `kind` (`text`, `photo`, `video`, `link`), `text` (the words or caption), `file` (a photo or video on this computer), `background` (a colour name from `list_backgrounds`, text and link only) | `{"state":"posting"}`; tawk shows when it is posted. A status with an https link goes with a preview card and thumbnail. Needs the whatsmeow backend |
 | `list_backgrounds` | none | `{"backgrounds":["…"]}`; a read |
 | `reply_status` | `status_id`, `text` | `{"id":"…"}`; goes to your chat with its author, quoting it |
 | `like_status` | `status_id` | `{"how":"like"}`, or `{"how":"reply"}` where the backend sends a ❤️ reply instead |

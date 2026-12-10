@@ -615,7 +615,11 @@ The marks count only where WhatsApp takes them: at the start and end of a word, 
 
 A message with a link can carry a card, as on the phone: the page's picture, its title in bold, a line or two of its description and the site's name above the text. Cards on messages you receive come from WhatsApp and always show.
 
-Cards for links you send are off by default, because making one means fetching the page, and the site then sees your IP address. Turn them on with Settings, Chats, Link previews for links you send (`link_previews`). tawk then fetches the first `https://` link in each message you send (at most 5 seconds and 1 MB, never an address on your own network) and sends the card with it; when the page cannot be fetched the message goes without one.
+Cards for links you send are off by default, because making one means fetching the page, and the site then sees your IP address. Turn them on with Settings, Chats, Link previews for links you send (`link_previews`). tawk then fetches the first `https://` link in each message you send (at most 10 seconds and 1 MB, never an address on your own network) and sends the card with it.
+
+Every card has a thumbnail. tawk uses the page's preview picture (`og:image`, `twitter:image` and their variants), then the site's icons. If none of them loads, it draws a tile with the site's first letter in a colour of its own. When the page cannot be fetched at all, the card carries the site's name as its title and that tile.
+
+A text status with a link always gets a card, whatever the setting, the same as a status posted from the phone.
 
 <a id="Mentions"></a>
 
