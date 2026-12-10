@@ -109,7 +109,7 @@ Some preferences are set per chat: mutes, pins, archiving, the notification tone
 | Key | Default | Description |
 |---|---|---|
 | `enter_sends` | `true` | When off, Enter adds a new line and Ctrl+S sends. Shift+Enter and Alt+Enter add a new line either way |
-| `link_previews` | `false` | Fetch a preview card (title, description, picture) for the first https link in messages you send. The site sees your IP address; addresses on your own network are never fetched. Cards in messages you receive always show and fetch nothing |
+| `link_previews` | `false` | Fetch a preview card (title, description, thumbnail) for the first https link in messages you send. Link statuses always get one. The site sees your IP address; addresses on your own network are never fetched. Cards in messages you receive always show and fetch nothing |
 | `format_text` | `true` | Show WhatsApp's formatting (`*bold*`, `_italic_`, `~strikethrough~`, `` `code` ``, blocks, quotes, lists and mentions) as the phone does; `false` shows the marks as typed |
 | `convert_emoticons` | `true` | Turn emoticons such as `:)`, `<3`, `:D`, `;)` and `:P`, and shortcodes such as `:fire:` and `:tada:`, into emoji when you type a space or press Enter. Only a whole word is converted, so links are left alone. Also offers emoji for a word typed after a bracket, such as `(hu`, and replaces a closed `(pizza)` that fits only one |
 | `message_margin` | `50` | How many messages the chat view keeps in memory either side of what is on screen (20 to 500). The window slides as you scroll, so a long chat opens as fast as a short one |
