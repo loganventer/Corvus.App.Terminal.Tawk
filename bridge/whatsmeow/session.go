@@ -23,6 +23,7 @@ import (
 	"modernc.org/sqlite"
 
 	"tawk/bridge/whatsmeow/linkpreview"
+	"tawk/bridge/whatsmeow/waversion"
 )
 
 func init() {
@@ -45,6 +46,9 @@ type Session struct {
 	wg        sync.WaitGroup
 	unread    *UnreadTracker
 	edits     *EditReceipts
+	// waVersion keeps the web version reported to WhatsApp current; the
+	// version is the library's own, so every session shares one.
+	waVersion *waversion.Refresher
 	qrOpen    atomic.Bool
 	// dropped is set when keep-alives stop being answered and the socket is
 	// closed on purpose, so a half-dead socket never counts as connected.
@@ -58,6 +62,9 @@ type Session struct {
 const connectTimeout = 30 * time.Second
 
 // NewSession opens the login store and starts the command loop.
+// sharedWAVersion is the one web-version refresher every session uses.
+var sharedWAVersion = waversion.New()
+
 func NewSession(handle int, cfg Config) (*Session, error) {
 	if err := os.MkdirAll(cfg.AuthDir, 0o700); err != nil {
 		return nil, err
@@ -97,6 +104,7 @@ func NewSession(handle int, cfg Config) (*Session, error) {
 		cancel:    cancel,
 		unread:    NewUnreadTracker(),
 		edits:     NewEditReceipts(),
+		waVersion: sharedWAVersion,
 	}
 	s.wg.Add(1)
 	go s.loop()
@@ -257,6 +265,7 @@ func (s *Session) connect(freshQR bool) {
 		s.startQR()
 	}
 	s.emit(map[string]any{"evt": "connection", "reason": "connecting", "detail": "Connecting to WhatsApp"})
+	s.waVersion.Refresh(s.ctx)
 	// The socket lives in the context it was dialled with, so the deadline
 	// cancels it only while the dial and handshake are still running.
 	if s.connCancel != nil {
