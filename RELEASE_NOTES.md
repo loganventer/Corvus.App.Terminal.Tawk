@@ -4,6 +4,16 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.39.0 (2026-12-10)
+
+Every link you send now goes with a card and a thumbnail, link statuses included.
+
+- **Link statuses get a preview card**: a text or link status with an https link now carries the page's title, description and thumbnail, the way a status posted from the phone does. Before, viewers saw a bare link.
+- **Every link has a thumbnail**: tawk tries the page's preview pictures (`og:image`, `twitter:image` and their variants), then the site's icons. If none of them loads, it draws a tile with the site's first letter in a colour of its own. When the page cannot be read at all, the site's name becomes the title. WebP and GIF pictures now work too, and icons too small to show are skipped.
+- **Slow pages get longer**: a page or picture may take 10 seconds instead of 5. Some sites, YouTube Music among them, took longer than 5, so their links went out without a card.
+- Previews for chat messages still need Settings, Chats, Link previews. Link statuses always get one.
+- Both backends behave the same. The Baileys sidecar now installs `sharp`, so it can make thumbnails at all.
+
 ## 0.38.1 (2026-12-09)
 
 WhatsApp no longer warns that tawk's connection is out of date.

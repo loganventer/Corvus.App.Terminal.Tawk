@@ -21,6 +21,8 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 	"modernc.org/sqlite"
+
+	"tawk/bridge/whatsmeow/linkpreview"
 )
 
 func init() {
@@ -391,23 +393,17 @@ func (s *Session) send(cmd Command) {
 		}
 		ctxInfo.MentionedJID = jids
 	}
-	var preview *LinkPreview
+	var preview *linkpreview.Preview
 	if cmd.LinkPreview {
 		if link := firstURL.FindString(text); link != "" {
-			preview, _ = fetchLinkPreview(s.ctx, strings.TrimRight(link, ".,;:!?)]'\""))
+			preview, _ = linkpreview.Fetch(s.ctx, trimLink(link))
 		}
 	}
 	msg := &waE2E.Message{Conversation: proto.String(text)}
 	if ctxInfo != nil || preview != nil {
 		ext := &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ctxInfo}
 		if preview != nil {
-			ext.MatchedText = proto.String(preview.URL)
-			ext.Title = proto.String(preview.Title)
-			ext.Description = proto.String(preview.Description)
-			if len(preview.Thumb) > 0 {
-				ext.JPEGThumbnail = preview.Thumb
-			}
-			ext.PreviewType = waE2E.ExtendedTextMessage_NONE.Enum()
+			attachPreview(ext, preview)
 		}
 		msg = &waE2E.Message{ExtendedTextMessage: ext}
 	}

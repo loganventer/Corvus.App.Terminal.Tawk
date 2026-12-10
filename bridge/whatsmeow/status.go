@@ -10,12 +10,19 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
+
+	"tawk/bridge/whatsmeow/linkpreview"
 )
 
 // statusTextColour is the colour of the words on a text status.
 const statusTextColour = 0xFFFFFFFF
 
 var firstURL = regexp.MustCompile(`(?i)https?://[^\s<>"]+`)
+
+// trimLink drops the punctuation that ends a sentence from a link found in text.
+func trimLink(link string) string {
+	return strings.TrimRight(link, ".,;:!?)]'\"")
+}
 
 // postStatus sends a status to status@broadcast. WhatsApp delivers it to the
 // people the phone's status privacy setting allows; whatsmeow reads that list.
@@ -45,8 +52,12 @@ func (s *Session) postStatus(cmd Command) {
 			BackgroundArgb: proto.Uint32(cmd.BG),
 			Font:           waE2E.ExtendedTextMessage_FontType(cmd.Font).Enum(),
 		}
-		if url := strings.TrimRight(firstURL.FindString(cmd.Text), ".,;:!?)]'\""); url != "" {
-			ext.MatchedText = proto.String(url)
+		if link := trimLink(firstURL.FindString(cmd.Text)); link != "" {
+			if preview, err := linkpreview.Fetch(ctx, link); err == nil {
+				attachPreview(ext, preview)
+			} else {
+				ext.MatchedText = proto.String(link)
+			}
 		}
 		msg = &waE2E.Message{ExtendedTextMessage: ext}
 	case "image", "video":
@@ -88,6 +99,7 @@ func (s *Session) echoStatus(cmd Command, msg *waE2E.Message, at time.Time) {
 	if content.bg != 0 {
 		out["bg"] = content.bg
 	}
+	content.addPreview(out)
 	if content.ref != "" {
 		out["ref"] = content.ref
 		out["path"] = cmd.Path
