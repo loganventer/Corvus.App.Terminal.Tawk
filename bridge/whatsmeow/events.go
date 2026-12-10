@@ -237,12 +237,7 @@ func (s *Session) emitMessage(evt *events.Message, live bool) {
 	if content.bg != 0 {
 		out["bg"] = content.bg
 	}
-	if content.link != nil {
-		out["link"] = content.link
-	}
-	if len(content.thumb) > 0 && len(content.thumb) < 48*1024 {
-		out["thumb"] = base64.StdEncoding.EncodeToString(content.thumb)
-	}
+	content.addPreview(out)
 	if q := quoteOf(evt.Message); q != nil {
 		if q.Sender != "" {
 			if jid, err := types.ParseJID(q.Sender); err == nil {
@@ -362,6 +357,17 @@ func quoteOf(m *waE2E.Message) *QuoteSpec {
 	}
 	return &QuoteSpec{ID: ci.GetStanzaID(), Sender: ci.GetParticipant(), Text: text,
 		Status: ci.GetRemoteJID() == types.StatusBroadcastJID.String()}
+}
+
+// addPreview puts the message's link preview and thumbnail on an event,
+// leaving out a thumbnail too large to carry.
+func (c messageContent) addPreview(out map[string]any) {
+	if c.link != nil {
+		out["link"] = c.link
+	}
+	if len(c.thumb) > 0 && len(c.thumb) < 48*1024 {
+		out["thumb"] = base64.StdEncoding.EncodeToString(c.thumb)
+	}
 }
 
 func describe(m *waE2E.Message) messageContent {
