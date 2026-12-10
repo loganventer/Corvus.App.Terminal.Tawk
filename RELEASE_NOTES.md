@@ -4,6 +4,12 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.39.1 (2026-12-10)
+
+WhatsApp's "browser is deprecated" warning stays away.
+
+- **tawk reports WhatsApp's current web version**: before connecting, tawk asks web.whatsapp.com which web version is current, at most once an hour, and uses it when it is newer than the one built in. Before, the version only moved when tawk's WhatsApp library was updated, so the warning came back each time WhatsApp moved on. When web.whatsapp.com cannot be reached, the built-in version is used as before.
+
 ## 0.39.0 (2026-12-10)
 
 Every link you send now goes with a card and a thumbnail, link statuses included.

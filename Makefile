@@ -8,7 +8,7 @@ APP_DIR    ?= corvus/tawk
 # The command's name before the Corvus rename, installed as a symlink to $(APP)
 # that says it is deprecated. LEGACY= (empty) installs no symlink.
 LEGACY     ?= tawk
-VERSION    ?= 0.39.0
+VERSION    ?= 0.39.1
 # The commit this build comes from, so `corvus-tawk --update` can tell whether it is current.
 COMMIT     ?= $(shell git rev-parse HEAD 2>/dev/null)
 
@@ -378,7 +378,7 @@ test: $(TESTS)
 	  CORVUS_TAWK_CONTROL_SOCKET= $$t || exit 1; done
 ifeq ($(WHATSMEOW),1)
 	$(call step,GO,test bridge/whatsmeow packages)
-	$(Q)cd bridge/whatsmeow && $(GO) test -count=1 ./oggopus/ ./linkpreview/ ./imagescale/
+	$(Q)cd bridge/whatsmeow && $(GO) test -count=1 ./oggopus/ ./linkpreview/ ./imagescale/ ./waversion/
 endif
 ifeq ($(HAVE_NODE),1)
 	$(call step,NODE,test sidecar)
