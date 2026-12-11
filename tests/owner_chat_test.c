@@ -116,6 +116,14 @@ static void remembered(void) {
     CHECK(owner_chat_manager_account(mgr) == 2 && owner_chat_manager_is(mgr, 2, MINE, ME), "named, it is that account's chat with yourself");
     CHECK(!owner_chat_manager_is(mgr, 1, MINE, ME) && !owner_chat_manager_is(mgr, 2, MINE, "27829999999@s.whatsapp.net"),
           "and not the same chat in another account, or any other chat in that one");
+    CHECK(!owner_chat_manager_is_owner_number(mgr, 1, MINE, ME), "owner notices are off unless you switch them on");
+    settings.owner_notices = 1;
+    CHECK(owner_chat_manager_is_owner_number(mgr, 1, MINE, ME), "on, a chat with just your own number, from another of your accounts, is a notice to you");
+    CHECK(!owner_chat_manager_is_owner_number(mgr, 2, MINE, ME), "from the owner's account itself it is the owner's chat, not a notice");
+    CHECK(!owner_chat_manager_is_owner_number(mgr, 1, MINE, "27829999999@s.whatsapp.net") && !owner_chat_manager_is_owner_number(mgr, 1, MINE, "120363000000000000@g.us"),
+          "a chat with anyone else, or a group, never is");
+    CHECK(!owner_chat_manager_is_owner_number(mgr, 1, "", ME), "nor is anything while your own number is not known");
+    settings.owner_notices = 0;
 
     SentKind kind = SENT_KIND_REPLY;
     int ref = 0;

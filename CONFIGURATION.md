@@ -223,6 +223,7 @@ What other programs reaching tawk through its control socket may do: corvus-tawk
 | `owner_chat` | (empty) | The account, by its id, whose "message yourself" chat is your chat with the agent (see [The owner's chat](MANUAL.md#The%20owner's%20chat)). Set from that chat's contact card. Empty is off. An agent cannot change it |
 | `owner_replies_per_hour` | `60` | How many answers an agent may send you in the owner's chat by itself in an hour (1 to 600); past this they wait for you like any send |
 | `owner_approvals` | `on` | A send that waits for your answer in tawk is also put to you in the owner's chat, to allow or decline from your phone |
+| `owner_notices` | `off` | An agent on another of your accounts may send a plain message to the owner's own number by itself, within `owner_replies_per_hour`; never a first message, and nobody else (see [ADR 0002](docs/adr/0002-owner-notices.md)). Off, such a message waits for you like any send. An agent cannot change it |
 | `owner_card_wait` | `20` | Seconds a request waits in tawk before it is put to you on WhatsApp (0 to 600); 0 asks there at once |
 | `default_agent` | (empty) | Your default agent, by its label without the process id: the agent tawk turns to by itself, which writes TL;DR summaries. Set with **d** in the Agents list or by answering tawk's question on WhatsApp. Empty uses the only agent connected, or asks when there are several |
 | `self_approvals_per_hour` | `20` | With `access = admin`: requests a program may answer itself in an hour (1 to 240); past this they wait for you |

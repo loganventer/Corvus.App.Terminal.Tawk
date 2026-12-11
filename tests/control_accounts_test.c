@@ -29,6 +29,8 @@
 #include "resource_access/sqlite_reaction_store.h"
 #include "resource_access/sqlite_receipt_store.h"
 #include "resource_access/sqlite_scheduled_message_store.h"
+#include "resource_access/sqlite_sent_id_log.h"
+#include "managers/owner_chat_manager.h"
 #include "resource_access/text_chat_exporter.h"
 #include "utilities/event_queue.h"
 #include "utilities/str_util.h"
@@ -44,6 +46,7 @@ static int failures = 0;
 
 #define MOM   "27820000001@s.whatsapp.net"
 #define BOSS  "27820000005@s.whatsapp.net"
+#define WORK_NUMBER "27830000001@s.whatsapp.net"   /* the work account's own number */
 #define WORLD 3                       /* accounts in the test: main, work and one closed to agents */
 
 /* ---- a socket that is only memory ----------------------------------------- */
@@ -153,6 +156,7 @@ static AccountRosterManager *roster;
 static AutomationManager *automation;
 static ApprovalQueue *queue;
 static ControlServer *server;
+static OwnerChatManager *owner;
 
 static void tick(void) {
     for (int i = 0; i < WORLD; i++) {
@@ -1027,6 +1031,40 @@ static void test_integration_caps(void) {
     set_integration(0, "");
 }
 
+/* Owner notices: with them on, an agent on main may send a plain message to the
+ * owner's own number (work's, here) without asking, and nothing else changes. */
+static void test_owner_notices(AccountId work) {
+    int conn = open_client();
+    incoming(&worlds[0], "L1", WORK_NUMBER, "hello from my own number");     /* main has a chat with you: not a first message */
+    tick();
+    Settings s = *settings_manager_current(settings_mgr);
+    snprintf(s.owner_chat, sizeof(s.owner_chat), "%d", work);
+    s.owner_notices = 0;
+    settings_manager_apply(settings_mgr, &s);
+
+    int before = worlds[0].texts;
+    say(conn, "{\"id\":\"n1\",\"op\":\"send_message\",\"args\":{\"chat\":\"" WORK_NUMBER "\",\"text\":\"WhatsApp opened 30 times since 06:00.\"}}");
+    CHECK(approval_queue_count(queue) == 1 && worlds[0].texts == before, "with owner notices off, main's message to your own number waits for you");
+    answer_first(0);
+
+    s.owner_notices = 1;
+    settings_manager_apply(settings_mgr, &s);
+    say(conn, "{\"id\":\"n2\",\"op\":\"send_message\",\"args\":{\"chat\":\"" WORK_NUMBER "\",\"text\":\"WhatsApp opened 31 times since 06:00.\"}}");
+    cJSON *r = reply("n2");
+    CHECK(ok(r) && approval_queue_count(queue) == 0 && worlds[0].texts == before + 1 && !strcmp(worlds[0].last_text, "WhatsApp opened 31 times since 06:00."),
+          "on, it goes out from main at once, as written, with nothing waiting");
+    cJSON_Delete(r);
+
+    say(conn, "{\"id\":\"n3\",\"op\":\"send_message\",\"args\":{\"chat\":\"" MOM "\",\"text\":\"On my way\"}}");
+    CHECK(approval_queue_count(queue) == 1 && worlds[0].texts == before + 1, "a message from main to anyone else still waits for you");
+    answer_first(0);
+
+    s.owner_notices = 0;
+    s.owner_chat[0] = '\0';
+    settings_manager_apply(settings_mgr, &s);
+    clear_outbox();
+}
+
 static void test_no_account_open(void) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(roster, all, ACCOUNT_MAX);
@@ -1091,6 +1129,9 @@ int main(void) {
     AutomationManagerDeps automation_deps = { log, settings_manager_current(settings_mgr), &admin_tokens, NULL, &integration_tokens, sqlite_integration_sends_create(db), NULL };
     automation = automation_manager_create(&automation_deps);
     queue = approval_queue_create();
+    ISentIdLog *sent_ids = sqlite_sent_id_log_create(db);
+    OwnerChatManagerDeps owner_deps = { sent_ids, settings_manager_current(settings_mgr) };
+    owner = owner_chat_manager_create(&owner_deps);
     /* The server looks for its socket file now and then; an ordinary file stands in for it. */
     char socket_path[600];
     snprintf(socket_path, sizeof(socket_path), "%s/control.sock", dir);
@@ -1098,7 +1139,7 @@ int main(void) {
     if (stand_in) fclose(stand_in);
     ControlServerDeps control_deps = { &transport, approval_queue_prompt(queue), worlds[0].messaging, NULL, worlds[0].scheduling, NULL,
                                        automation, settings_mgr, NULL, NULL, NULL, "test", socket_path, &directory, roster,
-                                       worlds[0].transcripts, NULL, NULL, NULL, NULL, NULL };
+                                       worlds[0].transcripts, NULL, NULL, NULL, owner, NULL };
     server = control_server_create(&control_deps);
     tick();
     tick();
@@ -1117,9 +1158,12 @@ int main(void) {
     test_integration_client_ref(closed);
     test_integration_killswitch();
     test_integration_caps();
+    test_owner_notices(work);
     test_no_account_open();
 
     control_server_destroy(server);
+    owner_chat_manager_destroy(owner);
+    sent_ids->destroy(sent_ids);
     approval_queue_destroy(queue);
     automation_manager_destroy(automation);
     for (int i = 0; i < WORLD; i++) {

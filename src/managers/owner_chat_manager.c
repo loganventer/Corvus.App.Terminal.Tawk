@@ -40,6 +40,12 @@ int owner_chat_manager_is(OwnerChatManager *m, AccountId account, const char *ow
     return named != ACCOUNT_ID_NONE && named == account && self_chat_rule_is(own_jid, chat_jid);
 }
 
+int owner_chat_manager_is_owner_number(OwnerChatManager *m, AccountId account, const char *owner_jid, const char *chat_jid) {
+    if (!m->deps.settings->owner_notices) return 0;
+    AccountId named = owner_chat_manager_account(m);
+    return named != ACCOUNT_ID_NONE && account != named && self_chat_rule_is(owner_jid, chat_jid);
+}
+
 void owner_chat_manager_note_sent(OwnerChatManager *m, AccountId account, const char *message_id, SentKind kind, int ref) {
     int64_t now = (int64_t)time(NULL);
     if (!m->pruned) { m->deps.sent->prune(m->deps.sent, now - SENT_KEPT_S); m->pruned = 1; }

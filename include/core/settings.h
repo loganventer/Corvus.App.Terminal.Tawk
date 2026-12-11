@@ -114,6 +114,7 @@ typedef struct Settings {
     char owner_chat[16];              /* the account whose "message yourself" chat is your chat with the agent, as its id; empty: none */
     int  owner_replies_per_hour;      /* how many answers an agent may send there by itself in an hour */
     int  owner_approvals;             /* waiting requests are put to you there too */
+    int  owner_notices;               /* an agent on another of your accounts may message your own number by itself */
     int  owner_card_wait;             /* seconds a request waits in tawk first */
     char default_agent[64];           /* your default agent, by its label: the one tawk turns to by itself (it writes TL;DR summaries); empty: none chosen */
 

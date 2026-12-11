@@ -824,6 +824,8 @@ Only text you type counts as your words. A forwarded message, a message that quo
 
 The reply has to be a reply to the card (hold the card, choose Reply), so that one `y` can never allow something else. A request still expires when its time runs out.
 
+**Notices from your other accounts.** With several numbers in tawk, an agent may also tell you something from another of them, for example a reminder or an alert sent from the AI's own number to yours. Switch on **Owner's chat: notices from your other accounts** under Settings, Automation. A plain message from another of your accounts to the owner's own number then goes out without asking, within the same answers per hour. It is never a first message, so that account must already have a chat with you. A message to anyone else from it still waits for you.
+
 **What it never does.** Deletes, blocks, changes to settings or your profile, and a first message to someone new are never put to you there and cannot be allowed from WhatsApp; they wait in tawk. An agent asked for one of these from the phone says that it needs the terminal.
 
 **Who can use it.** tawk tells your messages from the agent's by remembering what it sent: both carry your number. It does not check which of your devices wrote a message, so anyone holding your unlocked phone, or at another device linked to that number, can instruct the agent within these limits. See [SECURITY](SECURITY.md).
