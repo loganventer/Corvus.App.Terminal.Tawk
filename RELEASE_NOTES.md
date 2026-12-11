@@ -4,6 +4,12 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.40.0 (2026-12-11)
+
+Another of your numbers can tell you something without waiting for you.
+
+- **Owner notices**: a new setting under Automation, **Owner's chat: notices from your other accounts**, off by default. On, an agent on another of your accounts may send a plain message to your own number (the owner's chat account) by itself, within the owner's chat answers per hour. It is never a first message, and a message from that account to anyone else still waits for you. See ADR 0002.
+
 ## 0.39.1 (2026-12-10)
 
 WhatsApp's "browser is deprecated" warning stays away.

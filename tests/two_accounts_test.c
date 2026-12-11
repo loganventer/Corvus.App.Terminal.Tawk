@@ -371,7 +371,7 @@ int main(void) {
 
     IAccountStore *account_store = sqlite_account_store_create(db);
     IChatPrefsStore *prefs = sqlite_chat_prefs_store_create(db);
-    AccountRosterManagerDeps roster_deps = { account_store, prefs };
+    AccountRosterManagerDeps roster_deps = { account_store, prefs, NULL };
     roster = account_roster_manager_create(&roster_deps);
     account_roster_manager_add(roster, "work", 1, &work);
 

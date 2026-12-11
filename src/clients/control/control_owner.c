@@ -56,9 +56,26 @@ void control_owner_note_since(ControlServer *s, uint64_t before, SentKind kind, 
     }
 }
 
+/* Whether `chat_jid`, in the account being served, is a chat with just the owner: the
+ * owner's own number, reached from another of the owner's accounts. */
+static int owner_notice(ControlServer *s, const char *chat_jid) {
+    AccountId owner = owner_account(s);
+    if (!s->deps.owner || !several(s) || owner == ACCOUNT_ID_NONE || !chat_jid || !chat_jid[0]) return 0;
+    char owner_jid[128] = "";
+    const AccountServices *own = s->deps.directory->find(s->deps.directory, owner);
+    const char *live = own && own->messaging ? messaging_manager_user_jid(own->messaging) : NULL;
+    if (live && live[0]) {
+        str_copy(owner_jid, sizeof(owner_jid), live);
+    } else {
+        Account kept;
+        if (account_roster_manager_get(s->deps.roster, owner, &kept) == 0) str_copy(owner_jid, sizeof(owner_jid), kept.jid);
+    }
+    return owner_chat_manager_is_owner_number(s->deps.owner, serving(s), owner_jid, chat_jid);
+}
+
 int control_owner_reply(ControlServer *s, const ControlSession *session, const ControlPending *p) {
     if (session->origin != CONTROL_ORIGIN_MCP || p->new_chat || !owner_reply_rule_covers(p->op)) return 0;
-    if (!control_owner_here(s, p->chat_jid)) return 0;
+    if (!control_owner_here(s, p->chat_jid) && !owner_notice(s, p->chat_jid)) return 0;
     return owner_chat_manager_take_reply(s->deps.owner, clock_now_ms());
 }
 

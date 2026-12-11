@@ -26,6 +26,9 @@ int  owner_chat_manager_is(OwnerChatManager *mgr, AccountId account, const char 
 /* Remembers a message tawk put there, and says whether it did. */
 void owner_chat_manager_note_sent(OwnerChatManager *mgr, AccountId account, const char *message_id, SentKind kind, int ref);
 int  owner_chat_manager_sent(OwnerChatManager *mgr, AccountId account, const char *message_id, SentKind *kind, int *ref);
+/* Whether a send from `account` to `chat_jid` is a notice to the owner: owner notices are on, `account`
+ * is not the owner's own account, and `chat_jid` is a chat with just the owner, whose own JID is `owner_jid`. */
+int  owner_chat_manager_is_owner_number(OwnerChatManager *mgr, AccountId account, const char *owner_jid, const char *chat_jid);
 /* What a message that arrived in the owner's chat is to an agent. */
 OwnerMessageKind owner_chat_manager_kind(OwnerChatManager *mgr, AccountId account, const Message *msg);
 /* Whether one more answer may go out unasked now; a yes counts against this hour. */

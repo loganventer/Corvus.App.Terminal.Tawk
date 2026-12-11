@@ -18,3 +18,4 @@ Each record is one short file named `NNNN-title.md`. It has these sections, in t
 | Number | Title | Status |
 |---|---|---|
 | [0001](0001-integration-accounts.md) | Integration accounts | Accepted |
+| [0002](0002-owner-notices.md) | Owner notices from another account | Accepted |
