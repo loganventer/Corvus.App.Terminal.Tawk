@@ -14,6 +14,9 @@ typedef struct IMessageStore {
     int  (*before)(struct IMessageStore *self, const char *jid, int64_t before, int limit, Message **out, int *count);
     int  (*get)(struct IMessageStore *self, const char *id, Message *out);
     int  (*update_status)(struct IMessageStore *self, const char *id, MessageStatus status);
+    /* Read is cumulative: marks the message, and every earlier message you sent in the same chat that is
+     * still sent or delivered, as read. Failed and pending messages and messages from others are left alone. */
+    int  (*mark_read_through)(struct IMessageStore *self, const char *id);
     int  (*set_media_path)(struct IMessageStore *self, const char *id, const char *path);
     /* Replaces the text after an edit, or clears it when deleted for everyone. */
     int  (*edit_text)(struct IMessageStore *self, const char *id, const char *text, int deleted);
