@@ -242,7 +242,7 @@ sequenceDiagram
     end
 ```
 
-Status only moves forward through pending, sent, delivered and read (`MAX(status, ?)` in `sqlite_message_store`), so a late `sent` never hides a `read`. Only `failed` is written unconditionally.
+Status only moves forward through pending, sent, delivered and read (`MAX(status, ?)` in `sqlite_message_store`), so a late `sent` never hides a `read`. Only `failed` is written unconditionally. Read is also cumulative (0.40.1): a `read` status or a `read` or `played` receipt for one of your messages calls `mark_read_through`, which marks that message and every earlier message you sent in the same chat that is still `sent` or `delivered` as read in one statement, so a message whose own receipt was lost, left out or named an unknown edit mends at the next receipt. Only the named message rings a live event for agents.
 
 Alongside `status`, both backends send a `receipt` event for each recipient of a message you sent: who, whether it was delivered, read or played, and when. `IReceiptStore` keeps the earliest time of each kind per recipient in `message_receipts`, and Message info in the message menu opens `message_info_panel`, which lists them and updates while it is open; each line with a time opens to its exact date and time and, through `receipt_elapsed_text`, how long after the message it came (0.29.0). For an agent, `control_message_json` asks the messaging manager for the receipts of a voice note or video you sent, and `played_time` picks the earliest played time, which goes out as `played_at` (0.26.0).
 
