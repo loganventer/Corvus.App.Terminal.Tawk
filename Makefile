@@ -8,7 +8,7 @@ APP_DIR    ?= corvus/tawk
 # The command's name before the Corvus rename, installed as a symlink to $(APP)
 # that says it is deprecated. LEGACY= (empty) installs no symlink.
 LEGACY     ?= tawk
-VERSION    ?= 0.40.0
+VERSION    ?= 0.40.1
 # The commit this build comes from, so `corvus-tawk --update` can tell whether it is current.
 COMMIT     ?= $(shell git rev-parse HEAD 2>/dev/null)
 
@@ -321,6 +321,7 @@ TESTS := $(BUILD)/tests/pty_idle_action_test $(BUILD)/tests/ncurses_mouse_queue_
          $(BUILD)/tests/sound_picker_test \
          $(BUILD)/tests/message_links_test \
          $(BUILD)/tests/chat_read_elsewhere_test \
+         $(BUILD)/tests/cumulative_read_test \
          $(BUILD)/tests/unlock_purpose_test \
          $(BUILD)/tests/private_chat_test \
          $(BUILD)/tests/private_migration_test \
@@ -407,6 +408,10 @@ $(BUILD)/tests/account_migration_test: $(BUILD)/tests/account_migration_test.o $
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 
 $(BUILD)/tests/voice_note_details_test: $(BUILD)/tests/voice_note_details_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
+	$(call step,LD,$@)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
+
+$(BUILD)/tests/cumulative_read_test: $(BUILD)/tests/cumulative_read_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
 	$(call step,LD,$@)
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 

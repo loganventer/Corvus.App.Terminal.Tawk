@@ -184,6 +184,20 @@ static int store_update_status(IMessageStore *self, const char *id, MessageStatu
     return exec_step(db_of(self), st);
 }
 
+static int store_mark_read_through(IMessageStore *self, const char *id) {
+    sqlite3_stmt *st = NULL;
+    const char *sql =
+        "UPDATE messages SET status = ?2 WHERE account_id = {acct} AND from_me = 1 AND status IN (?3, ?4) "
+        "AND chat_jid = (SELECT chat_jid FROM messages WHERE account_id = {acct} AND id = ?1) "
+        "AND ts <= (SELECT ts FROM messages WHERE account_id = {acct} AND id = ?1)";
+    if (sqlite_account_scope_prepare(scope_of(self), sql, &st) != SQLITE_OK) return -1;
+    sqlite3_bind_text(st, 1, id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 2, MESSAGE_STATUS_READ);
+    sqlite3_bind_int(st, 3, MESSAGE_STATUS_SENT);
+    sqlite3_bind_int(st, 4, MESSAGE_STATUS_DELIVERED);
+    return exec_step(db_of(self), st);
+}
+
 static int store_set_media_path(IMessageStore *self, const char *id, const char *path) {
     sqlite3_stmt *st = NULL;
     if (sqlite_account_scope_prepare(scope_of(self), "UPDATE messages SET media_path = ? WHERE account_id = {acct} AND id = ?", &st) != SQLITE_OK) return -1;
@@ -376,6 +390,7 @@ IMessageStore *sqlite_message_store_create(sqlite3 *db, AccountId account) {
     s->before = store_before;
     s->get = store_get;
     s->update_status = store_update_status;
+    s->mark_read_through = store_mark_read_through;
     s->set_media_path = store_set_media_path;
     s->reassign_jid = store_reassign_jid;
     s->search = store_search;

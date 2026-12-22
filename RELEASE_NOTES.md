@@ -4,6 +4,12 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.40.1 (2026-12-22)
+
+A message you sent no longer stays on delivered after the contact has read later ones.
+
+- **Read is cumulative**: when a read or played receipt arrives for one of your messages, every earlier message you sent in the same chat that is still on sent or delivered turns read as well, in the chat, in message info's ticks and in what agents read. Before, each message only moved when a receipt named it, so one whose receipt was lost, left out or named an edit tawk did not know stayed on delivered. Such messages mend at the next receipt in their chat. Agents are told of the one message the receipt names, as before, and not of the others.
+
 ## 0.40.0 (2026-12-11)
 
 Another of your numbers can tell you something without waiting for you.

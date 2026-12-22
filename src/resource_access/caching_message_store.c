@@ -90,6 +90,12 @@ static int cm_update_status(IMessageStore *self, const char *id, MessageStatus s
     return c->inner->update_status(c->inner, id, status);
 }
 
+static int cm_mark_read_through(IMessageStore *self, const char *id) {
+    CachingMessages *c = self->ctx;
+    invalidate_by_id(c, id);
+    return c->inner->mark_read_through(c->inner, id);
+}
+
 static int cm_set_media_path(IMessageStore *self, const char *id, const char *path) {
     CachingMessages *c = self->ctx;
     invalidate_by_id(c, id);
@@ -154,6 +160,7 @@ IMessageStore *caching_message_store_create(IMessageStore *inner, int chats) {
     s->before = cm_before;
     s->get = cm_get;
     s->update_status = cm_update_status;
+    s->mark_read_through = cm_mark_read_through;
     s->set_media_path = cm_set_media_path;
     s->reassign_jid = cm_reassign_jid;
     s->search = cm_search;
