@@ -143,7 +143,7 @@ A message:
 ```
 
 - `type` is one of `text`, `image`, `video`, `audio`, `document`, `sticker`, `other`. For media, `text` holds the caption, or is left out.
-- `status` (your own messages only) is one of `pending`, `sent`, `delivered`, `read`, `failed`.
+- `status` (your own messages only) is one of `pending`, `sent`, `delivered`, `read`, `failed`. `read` is cumulative: once a message of yours is read, your earlier sent or delivered messages in that chat are read too.
 - `duration_s` (0.26.0, `audio` and `video` only) is the length in seconds. It is left out when tawk does not know it.
 - `played_at` (0.26.0, your own `audio` and `video` only) is when a recipient first played it, in Unix seconds, and is left out until someone has. In a group it is the earliest time anyone did. It is when playback began: WhatsApp does not say how much of it was heard.
 - `reply_to`, `reactions` and `link` are left out when empty. `reply_to.status` is true when the message answers a status.
