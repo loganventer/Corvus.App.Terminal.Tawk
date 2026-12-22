@@ -344,6 +344,20 @@ static int showing(const MessagingManager *m, const char *id) {
     return 0;
 }
 
+/* Read is cumulative: whoever read one of your messages has read the ones before it. Marks it and every earlier
+ * message of yours in the chat that is still sent or delivered as read, however its own receipt went missing.
+ * Reports whether that chat is the one open. No live event is rung for the earlier messages. */
+static int mark_read_through(MessagingManager *m, const char *id) {
+    Message msg;
+    if (m->deps.messages->get(m->deps.messages, id, &msg) != 0) return 0;
+    int from_me = msg.from_me;
+    int open = strcmp(m->open_jid, msg.chat_jid) == 0;
+    message_dispose(&msg);
+    if (!from_me) return 0;
+    m->deps.messages->mark_read_through(m->deps.messages, id);
+    return open;
+}
+
 /* One of your messages was read or, for a voice note or video, played: those who follow along hear of it. */
 static void note_receipt(MessagingManager *m, const Event *e, LiveKind kind) {
     Message msg;
@@ -750,12 +764,14 @@ static void handle_event(MessagingManager *m, Event *e, ManagerChanges *ch) {
             break;
         case EVENT_MESSAGE_STATUS:
             m->deps.messages->update_status(m->deps.messages, e->id, e->status);
+            if (e->status == MESSAGE_STATUS_READ && mark_read_through(m, e->id)) m->messages_dirty = 1;
             if (showing(m, e->id)) m->messages_dirty = 1;
             break;
         case EVENT_MESSAGE_RECEIPT:
             m->deps.receipts->put(m->deps.receipts, e->id, m->deps.aliases->resolve(m->deps.aliases, e->jid), e->receipt, e->at);
             if (e->receipt == RECEIPT_READ) note_receipt(m, e, LIVE_KIND_READ);
             else if (e->receipt == RECEIPT_PLAYED) note_receipt(m, e, LIVE_KIND_PLAYED);
+            if ((e->receipt == RECEIPT_READ || e->receipt == RECEIPT_PLAYED) && mark_read_through(m, e->id)) m->messages_dirty = 1;
             if (showing(m, e->id)) m->messages_dirty = 1;   /* an open message info panel shows it */
             break;
         case EVENT_CHAT_UPDATE:
