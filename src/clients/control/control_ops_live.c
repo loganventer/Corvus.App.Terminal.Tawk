@@ -1,6 +1,7 @@
 /* Live updates: clients that subscribe hear about new messages in their
  * chats, and about unread counts that change. */
 #include "control_server_state.h"
+#include "engines/mute_policy.h"
 #include "utilities/str_util.h"
 
 #include <stdio.h>
@@ -94,6 +95,12 @@ static void send_message(ControlServer *s, const LiveMessageRef *ref) {
         if (!loaded) {
             if (messaging_manager_get(s->deps.messaging, ref->id, &msg) != 0) return;
             loaded = 1;
+            /* A muted chat pushes nothing new, to agents as to the screen; reading it on request still works. */
+            int mentioned = msg.mentions_me && control_settings(s)->mention_notifications;
+            if (!msg.from_me && mute_policy_silences(chat, mentioned)) {
+                message_dispose(&msg);
+                return;
+            }
         }
         if (!automation_manager_pushes(s->deps.automation, session->origin, msg.from_me)) continue;
         char name[128];
@@ -131,6 +138,8 @@ static void send_activity(ControlServer *s, const LiveMessageRef *ref) {
     const char *evt_name = event_name(ref->kind);
     const Chat *chat = find_chat(s, ref->chat_jid);
     if (!evt_name || !chat || !automation_manager_chat_allowed(s->deps.automation, chat)) return;
+    /* A download an agent asked for still reports; everything else about a muted chat is quiet. */
+    if (ref->kind != LIVE_KIND_MEDIA_READY && mute_policy_silences(chat, 0)) return;
     char name[128] = "";
     if (ref->who[0]) messaging_manager_display_name(s->deps.messaging, ref->who, name, sizeof(name));
     char media_path[512] = "";
