@@ -243,6 +243,9 @@ int  control_default_agent_is(ControlServer *server, const ControlSession *sessi
 /* control_owner.c: the owner's chat, where you and the agent talk on WhatsApp. */
 /* Whether `chat_jid`, in the account being served, is the owner's chat. */
 int  control_owner_here(ControlServer *server, const char *chat_jid);
+/* Whether a photo, from the first account to the owner's own number, goes out unasked as the owner's photo setting lets it;
+ * a yes counts against the owner's answers per hour. */
+int  control_owner_photo(ControlServer *server, const ControlSession *session, const ControlPending *pending);
 /* Whether a write is an agent's answer to you there that may go out unasked; a yes counts against this hour. */
 int  control_owner_reply(ControlServer *server, const ControlSession *session, const ControlPending *pending);
 /* Remembers the messages the account being served put into the owner's chat since `before`. */

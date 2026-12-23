@@ -87,6 +87,9 @@ typedef struct World {
     AccountId         id;
     IMessageGateway   gateway;
     int               texts;                 /* messages this account's gateway was asked to send */
+    int               files;                 /* files it was asked to send */
+    char              last_file[256];
+    char              last_caption[256];
     char              last_text[256];
     EventQueue       *events;
     IMessageStore    *messages;
@@ -113,6 +116,14 @@ static int gw_text(IMessageGateway *self, const char *jid, const OutgoingText *t
     World *w = self->ctx;
     w->texts++;
     str_copy(w->last_text, sizeof(w->last_text), t->text);
+    return 0;
+}
+static int gw_media(IMessageGateway *self, const char *jid, const OutgoingMedia *m, const char *id) {
+    (void)jid; (void)id;
+    World *w = self->ctx;
+    w->files++;
+    str_copy(w->last_file, sizeof(w->last_file), m->file_name ? m->file_name : "");
+    str_copy(w->last_caption, sizeof(w->last_caption), m->caption ? m->caption : "");
     return 0;
 }
 static int gw_jid(IMessageGateway *self, const char *jid) { (void)self; (void)jid; return 0; }
@@ -173,6 +184,7 @@ static void make_world(World *w, sqlite3 *db, AccountId id, IChatExporter *expor
     w->gateway.start = gw_ok;
     w->gateway.connect = gw_ok;
     w->gateway.send_text = gw_text;
+    w->gateway.send_media = gw_media;
     w->gateway.subscribe = gw_jid;
     w->gateway.request_profile = gw_jid;
     w->gateway.request_picture = gw_picture;
@@ -1065,6 +1077,103 @@ static void test_owner_notices(AccountId work) {
     clear_outbox();
 }
 
+static void put_file(const char *path, const char *body) {
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(body, f); fclose(f); }
+}
+
+/* Owner photos: with the setting on (it ships on), a photo from main to the owner's own number goes out
+ * unasked, with the disclaimer and a log line that says so; everything else still waits for you. */
+static void test_owner_photos(AccountId work) {
+    char dir[] = "/tmp/tawk-owner-photo-XXXXXX";
+    if (!mkdtemp(dir)) { CHECK(0, "a folder for the test files"); return; }
+    char photo[600], doc[600], video[600], voice[600], line[1500];
+    snprintf(photo, sizeof(photo), "%s/me.png", dir);
+    snprintf(doc, sizeof(doc), "%s/report.pdf", dir);
+    snprintf(video, sizeof(video), "%s/clip.mp4", dir);
+    snprintf(voice, sizeof(voice), "%s/note.ogg", dir);
+    put_file(photo, "not really a png");
+    put_file(doc, "%PDF-1.4 hello");
+    put_file(video, "not really a video");
+    put_file(voice, "not really audio");
+    char media[700];
+    snprintf(media, sizeof(media), "%s/media", dir);
+
+    Settings s = *settings_manager_current(settings_mgr);
+    Settings saved = s;
+    snprintf(s.owner_chat, sizeof(s.owner_chat), "%d", work);
+    snprintf(s.media_dir, sizeof(s.media_dir), "%s", media);
+    s.owner_notices = 0;
+    CHECK(s.owner_photos == 1, "the photo setting ships on");
+    s.automation_disclaimer = 1;
+    str_copy(s.automation_disclaimer_text, sizeof(s.automation_disclaimer_text), "Sent by my AI assistant");
+    settings_manager_apply(settings_mgr, &s);
+
+    int conn = open_client();
+    clear_outbox();
+    int files = worlds[0].files;
+    cJSON *r;
+
+    snprintf(line, sizeof(line), "{\"id\":\"p1\",\"op\":\"send_file\",\"args\":{\"chat\":\"" WORK_NUMBER "\",\"file\":\"%s\",\"caption\":\"Here you go\"}}", photo);
+    say(conn, line);
+    r = reply("p1");
+    CHECK(ok(r) && approval_queue_count(queue) == 0 && worlds[0].files == files + 1 && !strcmp(worlds[0].last_file, "me.png"),
+          "a photo from main to your own number goes out at once, nothing waiting");
+    CHECK(!strncmp(worlds[0].last_caption, "Here you go", 11) && strstr(worlds[0].last_caption, "Sent by my AI assistant"),
+          "with its caption and the AI disclaimer under it");
+    cJSON_Delete(r);
+    AutomationEntry *log = NULL;
+    int n = 0;
+    automation_manager_recent(automation, 1, &log, &n);
+    CHECK(n == 1 && log[0].outcome == AUTOMATION_OUTCOME_OWNER_PHOTO && !strcmp(log[0].op, "send_file"),
+          "and the automation log says it was sent without asking");
+    free(log);
+
+    const char *paths[3] = { doc, video, voice };
+    for (int i = 0; i < 3; i++) {
+        snprintf(line, sizeof(line), "{\"id\":\"q%d\",\"op\":\"send_file\",\"args\":{\"chat\":\"" WORK_NUMBER "\",\"file\":\"%s\"}}", i, paths[i]);
+        say(conn, line);
+        CHECK(approval_queue_count(queue) == 1 && worlds[0].files == files + 1, "a document, a video and audio to your own number still wait for you");
+        answer_first(0);
+    }
+    snprintf(line, sizeof(line), "{\"id\":\"p2\",\"op\":\"send_file\",\"args\":{\"chat\":\"" MOM "\",\"file\":\"%s\"}}", photo);
+    say(conn, line);
+    CHECK(approval_queue_count(queue) == 1 && worlds[0].files == files + 1, "a photo to anyone else waits for you");
+    answer_first(0);
+    snprintf(line, sizeof(line), "{\"id\":\"p3\",\"op\":\"send_file\",\"args\":{\"chat\":\"" MOM "\",\"file\":\"%s\",\"account\":\"work\"}}", photo);
+    account_roster_manager_set_agent_access(roster, work, ACCOUNT_AGENT_SEND);
+    say(conn, line);
+    CHECK(approval_queue_count(queue) == 1 && worlds[1].files == 0, "and a photo from any other account waits for you");
+    answer_first(0);
+    account_roster_manager_set_agent_access(roster, work, ACCOUNT_AGENT_READ);
+
+    s.owner_photos = 0;
+    settings_manager_apply(settings_mgr, &s);
+    snprintf(line, sizeof(line), "{\"id\":\"p4\",\"op\":\"send_file\",\"args\":{\"chat\":\"" WORK_NUMBER "\",\"file\":\"%s\"}}", photo);
+    say(conn, line);
+    CHECK(approval_queue_count(queue) == 1 && worlds[0].files == files + 1, "with the setting off, the photo waits for you");
+    answer_first(0);
+    s.owner_photos = 1;
+    s.owner_chat[0] = '\0';
+    settings_manager_apply(settings_mgr, &s);
+    say(conn, line);
+    CHECK(approval_queue_count(queue) == 1 && worlds[0].files == files + 1, "and while no account is named as yours, nothing goes unasked");
+    answer_first(0);
+
+    /* Nothing over the socket can switch it, off or on. */
+    say(conn, "{\"id\":\"p5\",\"op\":\"set_setting\",\"args\":{\"section\":\"automation\",\"key\":\"owner_photos\",\"value\":\"off\"}}");
+    r = reply("p5");
+    CHECK(r && !ok(r) && !strcmp(error_code(r), "not_allowed") && approval_queue_count(queue) == 0 && settings_manager_current(settings_mgr)->owner_photos,
+          "no control operation can change the photo setting");
+    cJSON_Delete(r);
+
+    settings_manager_apply(settings_mgr, &saved);
+    char cmd[700];
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    if (system(cmd) != 0) fprintf(stderr, "could not remove %s\n", dir);
+    clear_outbox();
+}
+
 static void test_no_account_open(void) {
     Account all[ACCOUNT_MAX];
     int n = account_roster_manager_list(roster, all, ACCOUNT_MAX);
@@ -1159,6 +1268,7 @@ int main(void) {
     test_integration_killswitch();
     test_integration_caps();
     test_owner_notices(work);
+    test_owner_photos(work);
     test_no_account_open();
 
     control_server_destroy(server);

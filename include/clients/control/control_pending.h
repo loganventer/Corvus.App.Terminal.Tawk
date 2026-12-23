@@ -18,6 +18,8 @@ typedef struct ControlPending {
     int            editable;          /* you may change `text` before allowing it */
     int            edited;            /* you did */
     int            disclaimed;        /* the AI disclaimer was added under `text` */
+    int            photo;             /* a file that tawk's own type detection calls an image */
+    int            unasked_photo;     /* it goes without asking, as the owner's photo setting lets it: the file must still be an image when it is sent */
     int            approval_id;       /* 0 until you are asked */
     int            conn;
     char           request_id[64];

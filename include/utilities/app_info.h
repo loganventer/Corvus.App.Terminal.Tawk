@@ -24,7 +24,7 @@
 #define APP_LEGACY_NAME "tawk"
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.40.2"
+#define APP_VERSION "0.41.0"
 #endif
 
 /* The git commit of this build ("" when built outside a checkout). */

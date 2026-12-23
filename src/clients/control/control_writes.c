@@ -267,6 +267,9 @@ void control_write(ControlServer *s, ControlSession *session, ControlPending *p)
         return;
     } else if (v == AUTOMATION_VERDICT_ASK && control_owner_reply(s, session, p)) {
         finish(s, p, AUTOMATION_OUTCOME_DONE);             /* an answer to you in the owner's chat reaches nobody else */
+    } else if (v == AUTOMATION_VERDICT_ASK && control_owner_photo(s, session, p)) {
+        p->unasked_photo = 1;                              /* still checked as a photo when it is sent */
+        carry_out(s, p, AUTOMATION_OUTCOME_OWNER_PHOTO);   /* with the AI disclaimer, and logged as sent without asking */
     } else if (v == AUTOMATION_VERDICT_ASK && (p->new_chat || chat_agent_rules_always_asks(rule) || !control_session_allows(session, p->op, key))) {
         ask(s, p);                                         /* a first message to someone is asked about whatever was allowed before */
         return;

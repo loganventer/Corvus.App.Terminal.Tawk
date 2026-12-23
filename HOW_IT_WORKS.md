@@ -1086,6 +1086,8 @@ sequenceDiagram
     end
 ```
 
+One route skips your answer. With `owner_photos` on, a `send_file` from a client with origin `mcp` is carried out at once, as a plain reply in the owner's chat is, when it comes from the first account, to the one-to-one chat with the own number of the account named as the owner's chat, and the file is a photo by `media_type_detect`. Both inspections still run (the second one refuses the file if it is no longer a photo), the disclaimer is added, the rate and the hourly owner limit apply, and the automation log records the outcome `photo to you, not asked`. Every other file, chat and account still takes the road above, and nothing over the socket can change the setting.
+
 A destructive request (deleting, clearing, blocking, removing your photo, cancelling a message for later) first answers `needs_confirmation` with a token and does nothing. corvus-tawk-mcp keeps the token from the model and asks you in your MCP client; only then does it send `confirm`, which puts the request in the queue as HIGH, where Shift+A and Y allow it. Allowances "for this session" are kept per connection and never cover destructive requests.
 
 New messages reach subscribers through a ring of the last 256 messages the messaging manager saw arrive or sent (`live_message_ring`); each frame the control client sends those after the last one it passed on to every client following that chat, and every half second it compares the unread counts it last told each client. Messages in locked or hidden chats are never passed on.

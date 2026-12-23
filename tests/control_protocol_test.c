@@ -490,6 +490,26 @@ static void test_destructive_and_manage(void) {
           "and cannot turn automatic transcription on for itself");
     free(all);
     cJSON_Delete(r);
+    {
+        /* The owner's photo setting ships on and is the owner's alone: no origin can change it. */
+        int shell2 = open_client("cli", NULL);
+        const int conns[2] = { conn, shell2 };
+        static const char *const VALUES[] = { "off", "on", "0", "false" };
+        CHECK(settings_manager_current(settings_mgr)->owner_photos, "the owner's photo setting ships on");
+        for (int c = 0; c < 2; c++) {
+            for (int v = 0; v < 4; v++) {
+                char req[256];
+                snprintf(req, sizeof(req), "{\"id\":\"op%d\",\"op\":\"set_setting\",\"args\":{\"section\":\"automation\",\"key\":\"owner_photos\",\"value\":\"%s\"}}", v, VALUES[v]);
+                char id[16];
+                snprintf(id, sizeof(id), "op%d", v);
+                say(conns[c], req);
+                r = reply(id);
+                CHECK(r && !strcmp(error_code(r), "not_allowed") && approval_queue_count(queue) == 0 && settings_manager_current(settings_mgr)->owner_photos,
+                      "the control protocol cannot set the owner's photo setting, for a model or your shell");
+                cJSON_Delete(r);
+            }
+        }
+    }
     clear_outbox();
 }
 

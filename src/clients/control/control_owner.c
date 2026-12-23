@@ -9,6 +9,7 @@
 #include "engines/approval_card_text.h"
 #include "engines/approval_reply_parser.h"
 #include "engines/client_version.h"
+#include "engines/owner_photo_rule.h"
 #include "engines/owner_reply_rule.h"
 #include "engines/remote_approval_policy.h"
 #include "utilities/clock_util.h"
@@ -56,21 +57,38 @@ void control_owner_note_since(ControlServer *s, uint64_t before, SentKind kind, 
     }
 }
 
-/* Whether `chat_jid`, in the account being served, is a chat with just the owner: the
- * owner's own number, reached from another of the owner's accounts. */
-static int owner_notice(ControlServer *s, const char *chat_jid) {
+/* The own number of the account named as the owner's chat, from the running account or else the roster.
+ * Returns 0 when it is known, -1 when there is no owner account or no number for it. */
+static int owner_number(ControlServer *s, char *out, size_t size) {
     AccountId owner = owner_account(s);
-    if (!s->deps.owner || !several(s) || owner == ACCOUNT_ID_NONE || !chat_jid || !chat_jid[0]) return 0;
-    char owner_jid[128] = "";
+    out[0] = '\0';
+    if (!s->deps.owner || !several(s) || owner == ACCOUNT_ID_NONE) return -1;
     const AccountServices *own = s->deps.directory->find(s->deps.directory, owner);
     const char *live = own && own->messaging ? messaging_manager_user_jid(own->messaging) : NULL;
     if (live && live[0]) {
-        str_copy(owner_jid, sizeof(owner_jid), live);
+        str_copy(out, size, live);
     } else {
         Account kept;
-        if (account_roster_manager_get(s->deps.roster, owner, &kept) == 0) str_copy(owner_jid, sizeof(owner_jid), kept.jid);
+        if (account_roster_manager_get(s->deps.roster, owner, &kept) == 0) str_copy(out, size, kept.jid);
     }
+    return out[0] ? 0 : -1;
+}
+
+/* Whether `chat_jid`, in the account being served, is a chat with just the owner: the
+ * owner's own number, reached from another of the owner's accounts. */
+static int owner_notice(ControlServer *s, const char *chat_jid) {
+    char owner_jid[128];
+    if (!chat_jid || !chat_jid[0] || owner_number(s, owner_jid, sizeof(owner_jid)) != 0) return 0;
     return owner_chat_manager_is_owner_number(s->deps.owner, serving(s), owner_jid, chat_jid);
+}
+
+int control_owner_photo(ControlServer *s, const ControlSession *session, const ControlPending *p) {
+    char owner_jid[128];
+    if (session->origin != CONTROL_ORIGIN_MCP || strcmp(p->op, "send_file") != 0) return 0;
+    if (!p->chat_jid[0] || owner_number(s, owner_jid, sizeof(owner_jid)) != 0) return 0;
+    OwnerPhotoFacts facts = { control_settings(s)->owner_photos, 1, serving(s), owner_account(s), owner_jid, p->chat_jid, p->new_chat, p->photo };
+    if (!owner_photo_rule_allows(&facts)) return 0;
+    return owner_chat_manager_take_reply(s->deps.owner, clock_now_ms());
 }
 
 int control_owner_reply(ControlServer *s, const ControlSession *session, const ControlPending *p) {
