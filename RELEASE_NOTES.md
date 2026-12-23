@@ -4,6 +4,12 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.40.2 (2026-12-23)
+
+A muted chat no longer tells agents about anything new.
+
+- **Mute reaches agents**: while a chat is muted, tawk pushes nothing about it to agents on its control socket: no new messages from other people, no reads, plays, reactions, edits, deletes or sent schedules. That is what corvus-tawk-mcp turns into channel notifications. A message that mentions you still gets through, as it does for the screen, and a download an agent asked for still reports. Unmuting brings the pushes back. Reading a muted chat on request is unchanged. One rule now decides this for the screen and for agents.
+
 ## 0.40.1 (2026-12-22)
 
 A message you sent no longer stays on delivered after the contact has read later ones.

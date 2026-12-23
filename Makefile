@@ -8,7 +8,7 @@ APP_DIR    ?= corvus/tawk
 # The command's name before the Corvus rename, installed as a symlink to $(APP)
 # that says it is deprecated. LEGACY= (empty) installs no symlink.
 LEGACY     ?= tawk
-VERSION    ?= 0.40.1
+VERSION    ?= 0.40.2
 # The commit this build comes from, so `corvus-tawk --update` can tell whether it is current.
 COMMIT     ?= $(shell git rev-parse HEAD 2>/dev/null)
 
@@ -295,7 +295,7 @@ check: $(APP)
 TESTS := $(BUILD)/tests/pty_idle_action_test $(BUILD)/tests/ncurses_mouse_queue_test $(BUILD)/tests/chat_list_drag_test $(BUILD)/tests/attach_photo_test \
          $(BUILD)/tests/chat_list_fold_test $(BUILD)/tests/message_receipts_test $(BUILD)/tests/connection_recovery_test \
          $(BUILD)/tests/profile_status_test $(BUILD)/tests/account_dialogs_test $(BUILD)/tests/status_feed_test $(BUILD)/tests/migration_test \
-         $(BUILD)/tests/markup_test $(BUILD)/tests/mentions_test $(BUILD)/tests/link_preview_test \
+         $(BUILD)/tests/markup_test $(BUILD)/tests/mentions_test $(BUILD)/tests/mute_policy_test $(BUILD)/tests/link_preview_test \
          $(BUILD)/tests/database_crypt_test $(BUILD)/tests/stored_passphrase_test $(BUILD)/tests/backup_test $(BUILD)/tests/forward_test $(BUILD)/tests/schedule_test \
          $(BUILD)/tests/recipient_test $(BUILD)/tests/presence_tracker_test $(BUILD)/tests/presence_text_test \
          $(BUILD)/tests/presence_event_test \
@@ -456,6 +456,10 @@ $(BUILD)/tests/link_preview_test: $(BUILD)/tests/link_preview_test.o $(filter-ou
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 
 $(BUILD)/tests/mentions_test: $(BUILD)/tests/mentions_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
+	$(call step,LD,$@)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
+
+$(BUILD)/tests/mute_policy_test: $(BUILD)/tests/mute_policy_test.o $(filter-out $(BUILD)/src/main.o,$(OBJ)) $(LINK_WM)
 	$(call step,LD,$@)
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LINK_WM) $(LDLIBS)
 
