@@ -89,6 +89,7 @@ void settings_set_defaults(Settings *s) {
     str_copy(s->system_notifications, sizeof(s->system_notifications), "off");
     s->owner_replies_per_hour = 60;
     s->owner_approvals = 1;
+    s->owner_photos = 1;
     s->owner_card_wait = 20;
     str_copy(s->automation_disclaimer_text, sizeof(s->automation_disclaimer_text), "\xF0\x9F\xA4\x96 Created with my AI assistant");
     s->automation_push_received = 1;

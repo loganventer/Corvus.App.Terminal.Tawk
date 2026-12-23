@@ -11,6 +11,8 @@
 
 #define CAPTION_MAX_BYTES 1024
 
+static int is_photo(const AttachmentInfo *info) { return info->kind && strcmp(info->kind, "image") == 0; }
+
 static cJSON *do_send_file(ControlServer *s, const ControlPending *p, ControlFailure *f) {
     const char *file = control_codec_string(p->args, "file");
     AttachmentInfo info;
@@ -18,6 +20,10 @@ static cJSON *do_send_file(ControlServer *s, const ControlPending *p, ControlFai
     AttachmentVerdict verdict = attachment_inspection_run(control_settings(s), file, &info);
     if (verdict != ATTACHMENT_OK) {
         str_copy(f->why, sizeof(f->why), attachment_verdict_reason(verdict));
+        return NULL;
+    }
+    if (p->unasked_photo && !is_photo(&info)) {
+        str_copy(f->why, sizeof(f->why), "The file is no longer a photo, so it needs your answer");
         return NULL;
     }
     uint64_t before = messaging_manager_live_last(s->deps.messaging);
@@ -60,6 +66,7 @@ void control_op_send_file(ControlServer *s, ControlSession *session, const Contr
     control_pending_init(&p, req->id, "send_file", WRITE_KIND_SEND, do_send_file);
     str_copy(p.chat_jid, sizeof(p.chat_jid), jid);
     p.new_chat = new_chat;
+    p.photo = is_photo(&info);
     cJSON_AddStringToObject(p.args, "file", file);
     /* An empty caption still goes in as "", so the AI disclaimer, when one is set, has words to stand under. */
     p.text = str_dup(caption ? caption : "");

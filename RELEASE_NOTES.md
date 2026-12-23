@@ -4,6 +4,15 @@ What changed in each version of tawk, newest first. `corvus-tawk --update` shows
 
 Each version has a section headed `## <version> (<date>)`, with one line for each change you would notice.
 
+## 0.41.0 (2026-12-23)
+
+A photo from the AI's number to your own number no longer asks you first.
+
+- **Owner photos**: a new setting under Automation, **Owner's chat: photos from main to you** (`owner_photos`), on by default. With it on, a `send_file` from an agent on the first account (main) to the one-to-one chat with the own number of the account named as the owner's chat goes out at once when tawk's own type detection calls the file an image. Documents, video, audio and voice notes, every other chat, every other account and a first message still ask you, as does everything when the setting is off or no account is named as the owner's chat. See ADR 0003.
+- **Everything else still applies**: the file is checked when it is asked for and again before it is sent, where it must still be a photo; the attachment rules (key folders and names), the writes per minute, `owner_replies_per_hour` and the AI disclaimer caption apply as before. The Agentic tab records the send as `photo to you, not asked`.
+- **Only you change it**: no control operation, MCP tool or agent can set `owner_photos`; `set_setting` answers `not_allowed`.
+- The wording that a file is asked about "in any chat" now says it is asked about except this one photo route. No agent still approves its own file.
+
 ## 0.40.2 (2026-12-23)
 
 A muted chat no longer tells agents about anything new.
