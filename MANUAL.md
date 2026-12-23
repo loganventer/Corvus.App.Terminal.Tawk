@@ -394,6 +394,8 @@ Press Alt+O on a chat in the list or in the conversation, or right-click a chat.
 
 Mutes, pins, archiving from tawk, tones and chat themes are kept on this computer and are not sent to your phone.
 
+A muted chat is quiet for agents too (0.40.2): corvus-tawk-mcp, and so the channel events in Claude Code, hears nothing new about it, except a message that mentions you. Agents can still read the chat when asked, and unmuting brings the events back.
+
 <a id="Private chats"></a>
 
 ## Private chats
